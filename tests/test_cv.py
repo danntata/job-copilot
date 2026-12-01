@@ -82,7 +82,7 @@ def build(master, tmp_path, jd="", **plan):
 
 def test_outline_kinds(master):
     kinds = {b["id"]: b["kind"] for b in cv.outline(master)}
-    assert kinds["p1"] == "locked" and kinds["p7"] == "locked"
+    assert kinds["p0"] == "locked" and kinds["p1"] == "headline" and kinds["p7"] == "locked"
     assert kinds["p3"] == "profile" and kinds["p5"] == "competencies"
     assert kinds["p9"] == "employer" and kinds["p10"] == "role" and kinds["p11"] == "locked"
     assert kinds["p12"] == "group" and kinds["p13"] == "bullet" and kinds["p21"] == "skills"
@@ -113,7 +113,7 @@ def test_reorder_bullets_and_groups(master, tmp_path):
     assert out[17].startswith("Other Co")
 
 
-@pytest.mark.parametrize("pid", ["p0", "p1", "p7", "p8", "p9", "p10", "p11", "p12"])
+@pytest.mark.parametrize("pid", ["p0", "p7", "p8", "p9", "p10", "p11", "p12"])
 def test_facts_of_record_locked(master, tmp_path, pid):
     with pytest.raises(cv.PlanError, match="locked"):
         build(master, tmp_path, edits={pid: "Something"})

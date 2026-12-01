@@ -54,7 +54,7 @@ ALLOWED_TOOLS = ["ToolSearch", "mcp__job-copilot", "mcp__resume-matcher", "mcp__
 PROMPT = ("Run the Job Copilot now (run kind: {kind}). Call get_run_context and follow its 'playbook' "
           "exactly, step by step, reporting progress as you go. Never submit applications. "
           "Finish with finish_run.")
-TAILOR_TOOLS = ["ToolSearch", "mcp__job-copilot", "mcp__resume-matcher"]
+TAILOR_TOOLS = ["ToolSearch", "mcp__job-copilot", "mcp__resume-matcher", "mcp__claude_ai_Firecrawl"]   # Firecrawl reads the full posting
 TAILOR_PROMPT = ("Tailor the jobs queued in Job Copilot. Call get_tailor_context and follow its 'playbook' exactly, "
                  "reporting progress as you go. Don't search for or score jobs. Never submit applications. "
                  "Finish with finish_run.")

@@ -64,16 +64,18 @@ def test_build_save_and_keep_earlier(con, master, tmp_path, monkeypatch):  # noq
     monkeypatch.setattr(cv, "page_count", lambda p: 2)
 
     assert "p13" in {p["id"] for p in mcp_server.get_cv_outline(jid)["paragraphs"]}
-    made = mcp_server.build_tailored_cv(jid, {}, [["p14", "p13"]])
+    db.update_job(con, jid, {"description": "Splunk, AWS, MFA, Terraform, Docker"})
+    kw = {"keywords": ["Splunk", "AWS", "MFA", "Terraform", "Docker"]}
+    made = mcp_server.build_tailored_cv(jid, {"p14": "Deployed rules."}, [["p14", "p13"]], **kw)
     folder = db.APPLICATIONS / db.get_job(con, jid)["folder"]
     assert sorted(p.suffix for p in folder.iterdir()) == [".docx", ".pdf"]
 
-    mcp_server.build_tailored_cv(jid, {}, [])
+    mcp_server.build_tailored_cv(jid, {"p14": "Deployed rules."}, [], **kw)
     assert len(list((folder / "earlier versions").iterdir())) == 2
 
     pages["n"] = 3
     with pytest.raises(cv.PlanError, match="3 pages"):
-        mcp_server.build_tailored_cv(jid, {}, [])
+        mcp_server.build_tailored_cv(jid, {"p14": "Deployed rules."}, [], **kw)
     assert (folder / made["cv_file"]).exists() and not (folder / ".building.docx").exists()
 
     pages["n"] = 1

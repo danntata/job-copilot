@@ -57,7 +57,9 @@ def get_run_context() -> dict:
     last_ok = con.execute(
         "SELECT started_at FROM runs WHERE status='done' AND kind!='tailor' ORDER BY id DESC LIMIT 1").fetchone()
     if last_ok:
-        since = (datetime.fromisoformat(last_ok[0]) - timedelta(hours=2))
+        # Boards list postings late and a run may not reach every search; duplicates merge anyway.
+        since = min(datetime.fromisoformat(last_ok[0]) - timedelta(hours=2),
+                    datetime.now(timezone.utc) - timedelta(days=3))
     else:
         since = datetime.now(timezone.utc) - timedelta(days=int(s["first_run_lookback_days"]))
     done_today = db.tailored_today(con)
@@ -94,7 +96,8 @@ def get_tailor_context() -> dict:
     m = re.search(r"^## 4\. Tailor.*?(?=^## )", text, re.S | re.M)
     steps = m.group(0) if m else ""
     keys = ("profile_name", "cover_letter_enabled", "cover_letter_words", "cover_letter_tone", "standard_sentences",
-            "work_authorization", "never_mention", "outreach_enabled", "outreach_words", "page_size")
+            "work_authorization", "never_mention", "outreach_enabled", "outreach_words", "page_size",
+            "claim_jd_skills", "hide_volume_counts")
     return {
         "playbook": "Tailor only what the user queued. start_run(kind='tailor') and report_progress(run_id, step) as you go.\n"
                     "Work through queued_by_user. After the last one call get_tailor_queue(queued_only=True) again and "
@@ -296,8 +299,8 @@ def _keep_earlier(path: Path) -> None:
 
 @mcp.tool()
 def get_cv_outline(job_id: int) -> dict:
-    """The master CV for this job, paragraph by paragraph: id, kind, text. Editable kinds: profile,
-    competencies, bullet, skills. Everything else (name, headline, employers, titles, dates,
+    """The master CV for this job, paragraph by paragraph: id, kind, text. Editable kinds: headline, profile,
+    competencies, bullet, skills. Everything else (name, employers, titles, dates,
     certifications, education, headings) is locked. Also returns the posting and the user's notes."""
     j, path = _job_master(_con(), job_id)
     return {
@@ -309,33 +312,61 @@ def get_cv_outline(job_id: int) -> dict:
 
 
 @mcp.tool()
-def build_tailored_cv(job_id: int, edits: dict[str, str], orders: list[list[str]] | None = None) -> dict:
+def build_tailored_cv(job_id: int, edits: dict[str, str], orders: list[list[str]] | None = None,
+                      platforms: list[str] | None = None, concepts: list[str] | None = None,
+                      keywords: list[str] | None = None) -> dict:
     """Make the tailored CV (Word and PDF) as a copy of the master, so it looks exactly like it.
     edits: {paragraph id: new text}. orders: lists of ids in their new order; each must hold every
     bullet of one block, every skills line, or every group heading under one employer (a group
-    brings its bullets). Refused: changed or dropped numbers, names or tools that aren't in the
-    master, locked paragraphs, text too long for the layout. Fix what the error names and call again."""
+    brings its bullets).
+    keywords: every skill, tool, duty and qualification term the posting uses, word for word. The
+    result says which the CV now contains. Call again with better edits while any you can support
+    is missing.
+    platforms / concepts: cybersecurity tools / subjects the posting names, word for word, that the
+    master lacks; the owner vouches for them. Platforms get their own skills line. Both may be used in
+    the headline, profile and competencies, never in bullets.
+    Refused: dropped results, new numbers, counts of alerts, findings, rules and the like, unsupported
+    names, credentials, locked paragraphs, text too long. Fix what the error names and call again."""
     con = _con()
     j, master = _job_master(con, job_id)
+    s = db.get_settings(con)
+    jd = j["description"]
+    if not jd.strip():
+        raise ValueError("There is no posting text to tailor to. Get the full posting and save it with update_job first.")
+    if (platforms or concepts) and not s["claim_jd_skills"]:
+        raise cv.PlanError("Adding skills from the posting is switched off in Settings")
+    if len(keywords or []) < 5:
+        raise cv.PlanError("keywords: list every term the posting uses (at least 5)")
+    strange = cv.coverage(jd, keywords)["missing"]
+    if strange:
+        raise cv.PlanError(f"keywords not in the posting: {strange}")
     info = prepare_job_folder(job_id)
     folder = db.APPLICATIONS / info["folder"]
     stem = info["cv_file"][:-4]
     work = folder / ".building.docx"
     try:
-        cv.build(master, {"edits": edits, "orders": orders or []}, work, banned_source=j["description"],
-                 never_mention=db.get_settings(con)["never_mention"])
+        cv.build(master, {"edits": edits, "orders": orders or [], "platforms": platforms or [], "concepts": concepts or []},
+                 work, banned_source=jd, never_mention=s["never_mention"], hide_volume=s["hide_volume_counts"])
         pdf, pages = cv.to_pdf(work)
-        limit = cv.page_count(master)
+        own = cv.page_count(master)
+        # The added-skills line may need a little room: one extra page, within the owner's page target.
+        limit = max(own, min(own + 1, int(s["page_target"])))
         if pages > limit:
-            raise cv.PlanError(f"The CV grew to {pages} pages (master has {limit}). Shorten some edits.")
+            raise cv.PlanError(f"The CV grew to {pages} pages (at most {limit}). Shorten some edits.")
+        mine = cv.text_of(master)
+        before, after = cv.coverage(mine, keywords), cv.coverage(cv.text_of(work), keywords)
         for src, name in ((work, f"{stem}.docx"), (pdf, f"{stem}.pdf")):
             _keep_earlier(folder / name)
             src.replace(folder / name)
     finally:
         for leftover in (work, folder / ".building.pdf"):
             leftover.unlink(missing_ok=True)
-    return {"cv_file": f"{stem}.pdf", "word_file": f"{stem}.docx", "pages": pages, "master_pages": limit,
-            "edited": len(edits)}
+    added = [x for x in dict.fromkeys([*(platforms or []), *(concepts or [])]) if not cv.has_term(mine, x)]
+    db.update_job(con, job_id, {"ats": {"before": before["percent"], "after": after["percent"],
+                                        "missing": after["missing"], "added": added}})
+    return {"cv_file": f"{stem}.pdf", "word_file": f"{stem}.docx", "pages": pages, "master_pages": own,
+            "edited": len(edits), "match_before": before["percent"], "match_after": after["percent"],
+            "missing": after["missing"], "added_on_owners_word": added}
 
 
 @mcp.tool()

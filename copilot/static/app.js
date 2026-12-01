@@ -260,6 +260,10 @@ async function renderReview(id) {
     <div class="docs" style="margin-top:16px">
       <div>
         <h3>Tailored CV</h3>
+        ${j.ats && j.ats.after != null ? `<div class="small" style="margin-bottom:8px">
+          Posting keywords in this CV: <b>${esc(j.ats.after)}%</b> <span class="faint">(master: ${esc(j.ats.before)}%)</span>
+          ${(j.ats.added || []).length ? `<div style="margin-top:4px"><b>Added on your word, be ready to discuss:</b> ${esc(j.ats.added.join(", "))}</div>` : ""}
+          ${(j.ats.missing || []).length ? `<div class="faint" style="margin-top:4px">Not in the CV: ${esc(j.ats.missing.join(", "))}</div>` : ""}</div>` : ""}
         ${j.cv_file ? `<iframe class="pdf" src="/api/jobs/${id}/file/cv"></iframe>
           <div class="row" style="margin-top:6px"><a class="btn small" href="/api/jobs/${id}/file/cv" target="_blank">Open PDF ↗</a></div>`
           : `<div class="card empty">No CV file yet.</div>`}
@@ -710,6 +714,10 @@ async function viewSettings() {
         <div class="field"><label>Paper</label><select data-s="page_size">${["A4", "LETTER"].map((p) => `<option ${p === s.page_size ? "selected" : ""}>${p}</option>`).join("")}</select></div>
         <div class="field"><label>Page target</label>${num("page_target", 'min="1" max="4"')}
           <span class="hint">Tailoring keeps every bullet in your master, so a long master stays long. Shorten the master to hit this.</span></div>
+        <div class="field">${chk("claim_jd_skills", "Add cybersecurity skills a posting asks for, on my word")}
+          <span class="hint">Added to the headline, profile, competencies and a skills line, never to a job's history. Review lists them for each CV.</span></div>
+        <div class="field">${chk("hide_volume_counts", "Leave out counts of alerts, findings, rules and the like")}
+          <span class="hint">Percentages and time improvements stay.</span></div>
         <div class="field"><label>Never mention</label>${list("never_mention")}<span class="hint">Words or facts a CV, letter or message must leave out. Comma separated.</span></div>
       </div>
       <div class="card pad">

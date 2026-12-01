@@ -170,6 +170,7 @@ MIGRATIONS = {
     "jobs": {
         "tailor_notes": "TEXT NOT NULL DEFAULT ''",
         "location_priority": "INTEGER",
+        "ats": "TEXT NOT NULL DEFAULT '{}'",     # keyword match of the tailored CV
     },
     "runs": {"step": "TEXT NOT NULL DEFAULT ''"},
 }
@@ -206,6 +207,8 @@ DEFAULT_SETTINGS = {
     "cover_letter_tone": "direct",
     "standard_sentences": {"local_roles": "", "remote_roles": ""},
     "never_mention": [],
+    "claim_jd_skills": True,                # add skills a posting asks for on the owner's word
+    "hide_volume_counts": True,             # leave counts of alerts, findings, rules... out of CVs
     "outreach_enabled": True,
     "outreach_words": 90,
     # Services
@@ -231,7 +234,7 @@ def connect() -> sqlite3.Connection:
     return con
 
 
-JSON_FIELDS = {"scopes", "keywords", "sources", "score_breakdown", "screening", "stats",
+JSON_FIELDS = {"scopes", "keywords", "sources", "score_breakdown", "screening", "stats", "ats",
                "locations", "title_groups"}
 
 
@@ -401,7 +404,7 @@ JOB_EDITABLE = {
     "folder", "cv_file", "cover_file", "cover_letter", "screening", "outreach",
     "prefill_status", "tailored_at", "applied_at", "override", "description", "salary_text",
     "salary_qar_month", "work_mode", "location", "country", "scope", "tailor_notes",
-    "location_priority",
+    "location_priority", "ats",
 }
 
 
