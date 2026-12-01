@@ -139,7 +139,7 @@ async function loadJobs() {
       <td><div class="t-title">${esc(j.title)}</div><div class="t-co">${esc(j.company)}${j.salary_text ? " · " + esc(j.salary_text) : ""}</div></td>
       <td class="hide-sm">${scopeTag(j.scope)} ${j.work_mode ? `<span class="tag">${esc(j.work_mode)}</span>` : ""}
         <div class="small muted">${esc(j.location)}</div></td>
-      <td class="hide-sm small muted">${ago(j.posted_at || j.found_at)}<div class="faint">${esc((j.sources || []).join(", "))}</div></td>
+      <td class="hide-sm small muted">${ago(j.posted_at || j.found_at)}<div class="faint">${esc(sourceNames(j.sources))}</div></td>
       <td>${eligTag(j.eligibility, j.skip_reason)} <span class="tag status">${esc(STATUS_LABEL[j.status])}</span></td>
       <td>${["new", "skipped"].includes(j.status)
         ? `<button class="small" data-queue="${j.id}">Tailor this</button>` : ""}</td>
@@ -150,7 +150,7 @@ async function loadJobs() {
   });
   $$("[data-queue]", box).forEach((b) => b.onclick = async () => {
     await api(`/jobs/${b.dataset.queue}/queue`, { method: "POST" });
-    toast("Queued: Claude tailors it on the next run");
+    await afterQueue();
     loadJobs(); refreshSide();
   });
 }
@@ -179,7 +179,7 @@ async function openJob(id) {
       <dt>Work mode</dt><dd>${esc(j.work_mode || "Not stated")}</dd>
       <dt>Salary</dt><dd>${esc(j.salary_text || "Not stated")}</dd>
       <dt>Posted</dt><dd>${ago(j.posted_at) || "Unknown"} <span class="faint">(found ${ago(j.found_at)})</span></dd>
-      <dt>Found on</dt><dd>${esc((j.sources || []).join(", "))}</dd>
+      <dt>Found on</dt><dd>${esc(sourceNames(j.sources))}</dd>
       <dt>CV to use</dt><dd>${esc(masterLabel(j.master_id) || "Chosen when scored")}</dd>
       <dt>Apply</dt><dd>${j.apply_url ? `<a href="${esc(j.apply_url)}" target="_blank" rel="noopener">Open application page ↗</a>` : "No link"}</dd>
     </dl>
@@ -193,7 +193,7 @@ async function openJob(id) {
     <h3>Notes to Claude for tailoring</h3>
     <textarea rows="3" data-act="tnotes" placeholder="e.g. Emphasise the PCI DSS work; address the Azure gap">${esc(j.tailor_notes)}</textarea>
     <div class="row" style="margin-top:6px"><button class="small" data-act="retailor">${j.cv_file ? "Re-tailor with these notes" : "Tailor with these notes"}</button>
-      <span class="small faint">Queued for the next run. Earlier versions are kept.</span></div>
+      <span class="small faint">Earlier versions are kept.</span></div>
     <h3>Your notes</h3>
     <textarea rows="3" data-act="notes" placeholder="Your own notes on this job">${esc(j.notes)}</textarea>
     <h3>Posting</h3>
@@ -204,15 +204,15 @@ async function openJob(id) {
   $(".close", d).onclick = closeDrawer;
   const after = () => { refreshSide(); if (location.hash.startsWith("#jobs") || !location.hash) loadJobs(); if (location.hash.startsWith("#tracker")) viewTracker(); };
   const q = $("[data-act=queue]", d);
-  if (q) q.onclick = async () => { await api(`/jobs/${id}/queue`, { method: "POST" }); toast("Queued for the next run"); openJob(id); after(); };
+  if (q) q.onclick = async () => { await api(`/jobs/${id}/queue`, { method: "POST" }); await afterQueue(); openJob(id); after(); };
   const sk = $("[data-act=skip]", d);
   if (sk) sk.onclick = async () => { await api(`/jobs/${id}`, { method: "PATCH", body: { status: "skipped" } }); toast("Skipped"); closeDrawer(); after(); };
-  $("[data-act=status]", d).onchange = async (e) => { await api(`/jobs/${id}`, { method: "PATCH", body: { status: e.target.value } }); toast("Status updated"); after(); };
+  $("[data-act=status]", d).onchange = async (e) => { await api(`/jobs/${id}`, { method: "PATCH", body: { status: e.target.value } }); if (e.target.value === "queued") await afterQueue(); else toast("Status updated"); after(); };
   $("[data-act=notes]", d).onchange = async (e) => { await api(`/jobs/${id}`, { method: "PATCH", body: { notes: e.target.value } }); toast("Notes saved"); };
   $("[data-act=tnotes]", d).onchange = async (e) => { await api(`/jobs/${id}`, { method: "PATCH", body: { tailor_notes: e.target.value } }); toast("Saved"); };
   $("[data-act=retailor]", d).onclick = async () => {
     await api(`/jobs/${id}/retailor`, { method: "POST", body: { tailor_notes: $("[data-act=tnotes]", d).value } });
-    toast("Queued: Claude tailors it on the next run"); openJob(id); after();
+    await afterQueue(); openJob(id); after();
   };
 }
 
@@ -296,7 +296,7 @@ async function renderReview(id) {
   on("reject", () => set({ status: "skipped" }, "Removed from the queue"));
   on("retailor", async () => {
     await api(`/jobs/${id}/retailor`, { method: "POST", body: { tailor_notes: $("[data-f=tailor_notes]", pane).value } });
-    toast("Queued for re-tailoring on the next run"); viewReview();
+    await afterQueue(); viewReview();
   });
   $$("[data-f]", pane).forEach((t) => t.onchange = async () => {
     await api(`/jobs/${id}`, { method: "PATCH", body: { [t.dataset.f]: t.value } }); toast("Saved");
@@ -426,15 +426,32 @@ const COUNTRIES = ["Anywhere", "Qatar", "United Arab Emirates", "Saudi Arabia", 
   "United Kingdom", "Ireland", "Germany", "Netherlands", "France", "Spain", "Portugal", "Poland", "Sweden", "Switzerland",
   "United States", "Canada", "Australia", "New Zealand", "Singapore", "India", "Pakistan", "Nigeria", "Kenya", "South Africa"];
 let SETTINGS = {};
+let BOARDS = [];      // boards the user added
+// A removed board's jobs keep its key, so fall back to a readable form of that.
+const sourceNames = (keys) => (keys || []).map((k) =>
+  (BOARDS.find((b) => b.key === k) || {}).name || SOURCES[k] || k.replace(/_/g, " ")).join(", ");
 
 async function viewSearches() {
-  const [searches, watch, settings] = await Promise.all([api("/searches"), api("/watchlist"), api("/settings")]);
-  SETTINGS = settings;
+  const [searches, watch, settings, boards] = await Promise.all([api("/searches"), api("/watchlist"), api("/settings"), api("/boards")]);
+  SETTINGS = settings; BOARDS = boards;
   main().innerHTML = `<h1>Searches</h1>
     <p class="sub">What each run looks for: job titles, where, and which boards. Changes apply from the next run.</p>
     <datalist id="countries">${COUNTRIES.map((c) => `<option value="${c}">`).join("")}</datalist>
     <div id="s-list">${searches.length ? searches.map(searchCard).join("") : `<div class="card empty"><b>No searches yet</b>Add one with the job titles you want and where you can work.</div>`}</div>
     <button id="s-new" class="primary" style="margin-top:12px">Add a search</button>
+    <h2>Job boards</h2>
+    <p class="sub">Sites you add are searched on each full run, along with the built-in boards. Claude reads public pages only: boards that need a sign-in are skipped and say so here.</p>
+    <div id="boards">${boards.map(boardCard).join("") || `<div class="card empty"><b>No boards added yet</b>Add a site below to include it in your searches.</div>`}</div>
+    <form class="card pad" id="b-form" style="margin-top:12px">
+      <div class="grid2">
+        <div class="field"><label for="bn">Name</label><input id="bn" name="name" type="text" required maxlength="80" placeholder="e.g. Dice"></div>
+        <div class="field"><label for="bu">Web address</label><input id="bu" name="url" type="text" required placeholder="e.g. https://www.dice.com/jobs"></div>
+      </div>
+      <div class="field"><label for="bs">Search link (optional)</label><input id="bs" name="search_url" type="text" style="width:100%" placeholder="e.g. https://www.dice.com/jobs?q={keyword}&amp;location={country}">
+        <span class="hint">Search the site once, copy the address, then put {keyword} where the job title is and {country} where the place is.</span></div>
+      <div class="field"><label for="bo">Notes for Claude (optional)</label><input id="bo" name="notes" type="text" style="width:100%" placeholder="e.g. Only the cybersecurity category"></div>
+      <button class="primary">Add job board</button>
+    </form>
     <h2>Employer watchlist</h2>
     <p class="sub">Career pages checked directly on each run. Claude finds the page for any employer without a link.</p>
     <div class="card"><table><thead><tr><th>On</th><th>Employer</th><th class="hide-sm">Sector</th><th>Careers page</th><th></th></tr></thead>
@@ -447,9 +464,19 @@ async function viewSearches() {
       <div class="pad"><button id="w-new">Add an employer</button></div></div>`;
   searches.forEach((s) => bindSearch($(`.search[data-id="${s.id}"]`), s));
   $("#s-new").onclick = async () => {
-    await api("/searches", { method: "POST", body: { name: "New search", keywords: [], sources: ["linkedin", "indeed"],
+    await api("/searches", { method: "POST", body: { name: "New search", keywords: [], sources: ["linkedin", "indeed", ...BOARDS.map((b) => b.key)],
       locations: [], enabled: 1 } });
     viewSearches();
+  };
+  $$(".jobboard").forEach(bindBoard);
+  $("#b-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target, btn = $("button", f);
+    btn.disabled = true;
+    try {
+      await api("/boards", { method: "POST", body: Object.fromEntries(new FormData(f)) });
+      toast("Board added to every search"); viewSearches();
+    } catch { btn.disabled = false; }     // api() has already shown why
   };
   $$("tr[data-id]").forEach((tr) => {
     const id = tr.dataset.id;
@@ -463,6 +490,39 @@ async function viewSearches() {
     const c = prompt("Employer name:"); if (!c) return;
     await api("/watchlist", { method: "POST", body: { company: c, sector: "", notes: "Added by you" } });
     viewSearches();
+  };
+}
+
+function boardCard(b) {
+  return `<div class="card pad jobboard" data-id="${b.id}" style="margin-bottom:12px">
+    <div class="row" style="justify-content:space-between">
+      <div class="row"><label class="toggle"><input type="checkbox" data-f="enabled" ${b.enabled ? "checked" : ""}> On</label>
+        <input type="text" data-f="name" value="${esc(b.name)}" maxlength="80" style="font-weight:600" aria-label="Board name">
+        <a class="btn small" href="${esc(b.url)}" target="_blank" rel="noopener noreferrer">Open ↗</a></div>
+      <button class="small danger" data-del>Remove</button>
+    </div>
+    <div class="grid2" style="margin-top:10px">
+      <div class="field"><label>Web address</label><input type="text" data-f="url" value="${esc(b.url)}"></div>
+      <div class="field"><label>Search link</label><input type="text" data-f="search_url" value="${esc(b.search_url)}" placeholder="Optional: link with {keyword} and {country}"></div>
+    </div>
+    <div class="field"><label>Notes for Claude</label><input type="text" data-f="notes" value="${esc(b.notes)}" style="width:100%"></div>
+    <div class="small faint">${b.last_checked ? `Checked ${ago(b.last_checked)}: ${esc(b.last_result)}` : "Not checked yet: it's searched on the next full run."}</div>
+  </div>`;
+}
+
+function bindBoard(card) {
+  const b = BOARDS.find((x) => x.id === +card.dataset.id);
+  $$("[data-f]", card).forEach((inp) => inp.onchange = async () => {
+    const v = inp.type === "checkbox" ? inp.checked : inp.value.trim();
+    try { await api(`/boards/${b.id}`, { method: "PUT", body: { [inp.dataset.f]: v } }); } catch {
+      if (inp.type === "checkbox") inp.checked = !!b.enabled; else inp.value = b[inp.dataset.f];
+      return;
+    }
+    toast("Saved"); viewSearches();
+  });
+  $("[data-del]", card).onclick = async () => {
+    if (!confirm(`Remove ${b.name}? Jobs already found there stay.`)) return;
+    await api(`/boards/${b.id}`, { method: "DELETE" }); viewSearches();
   };
 }
 
@@ -493,8 +553,8 @@ function searchCard(s) {
       <div class="row" style="margin-top:6px"><button class="small" data-addloc>Add a location</button>
         ${presets.length ? `<select data-preset><option value="">Add a preset…</option>${presets.map((p) => `<option>${esc(p)}</option>`).join("")}</select>` : ""}</div>
       <span class="hint">Priority 1 ranks highest. “Anywhere” means remote roles open worldwide. On-site or hybrid roles in countries where you can't work are marked “eligibility unclear”.</span></div>
-    <div class="field"><label>Job boards</label><div class="row">${Object.entries(SOURCES).map(([k, v]) =>
-      `<label class="toggle small"><input type="checkbox" data-src="${k}" ${(s.sources || []).includes(k) ? "checked" : ""}> ${v}</label>`).join("")}</div></div>
+    <div class="field"><label>Job boards</label><div class="row">${[...Object.entries(SOURCES), ...BOARDS.map((b) => [b.key, b.name + (b.enabled ? "" : " (off)")])].map(([k, v]) =>
+      `<label class="toggle small"><input type="checkbox" data-src="${esc(k)}" ${(s.sources || []).includes(k) ? "checked" : ""}> ${esc(v)}</label>`).join("")}</div></div>
   </div>`;
 }
 
@@ -645,7 +705,7 @@ async function viewSettings() {
     <div class="grid2">
       <div class="card pad">
         <div class="field"><label>CV layout</label><select data-s="cv_template">${templates.map((t) => `<option ${t === s.cv_template ? "selected" : ""}>${t}</option>`).join("")}</select>
-          <span class="hint">Single-column layouts read best in applicant tracking systems.</span></div>
+          <span class="hint">Only for masters that aren't Word files. Word masters keep their own layout.</span></div>
         <div class="field"><label>Font size (1 small to 5 large)</label>${num("cv_font_size", 'min="1" max="5"')}</div>
         <div class="field"><label>Paper</label><select data-s="page_size">${["A4", "LETTER"].map((p) => `<option ${p === s.page_size ? "selected" : ""}>${p}</option>`).join("")}</select></div>
         <div class="field"><label>Page target</label>${num("page_target", 'min="1" max="4"')}
@@ -666,6 +726,8 @@ async function viewSettings() {
     </div>
     <h2>Runs</h2>
     <div class="card pad">
+      <div class="field">${chk("auto_tailor", "Tailor as soon as I queue a job")}
+        <span class="hint">When off, queued jobs wait until you press Tailor queue in the bar above.</span></div>
       <div class="field">${chk("schedule_enabled", "Also run automatically at these times (while this computer is on)")}</div>
       <div class="field"><label>Run times</label><input type="text" data-s="run_times" data-list value="${esc((s.run_times || []).join(", "))}"><span class="hint">24-hour, comma separated, your computer's time.</span></div>
     </div>
@@ -735,6 +797,22 @@ async function helper(path, body) {
   return r.json();
 }
 
+// Called after a job joins the tailoring queue: start now, or leave it for the Tailor queue button.
+async function afterQueue() {
+  const s = await api("/settings");
+  if (s.auto_tailor) return tailorNow();
+  toast("Queued. Press Tailor queue when you're ready"); pollRun();
+}
+
+async function tailorNow() {
+  try {
+    const r = await helper("/run", { kind: "tailor" });
+    toast(!r.ok ? r.error : r.waiting ? "Queued: tailored as soon as the current run ends" : "Tailoring started");
+  } catch { toast("Queued. Start Job Copilot's helper to tailor it (see the bar above)"); }
+  pollRun();
+}
+
+let wasRunning = false;
 async function pollRun() {
   clearTimeout(runTimer);
   const bar = $("#runbar");
@@ -753,14 +831,16 @@ async function pollRun() {
   if (h && h.running) {
     bar.classList.add("live");
     const step = sum.current_run && sum.current_run.step;
-    bar.innerHTML = `<span class="dot"></span><b>Run in progress</b><span>${esc(step || "Starting Claude…")}</span>
+    bar.innerHTML = `<span class="dot"></span><b>${h.kind === "tailor" ? "Tailoring" : "Run in progress"}</b><span>${esc(step || "Starting Claude…")}</span>
       <span class="faint">started ${ago(h.started)}</span><span class="grow"></span><button class="small" id="run-stop">Stop</button>`;
     $("#run-stop").onclick = async () => { if (confirm("Stop this run? Anything already saved stays.")) { await helper("/stop", {}); pollRun(); } };
+    wasRunning = true;
     runTimer = setTimeout(pollRun, 5000);
     return;
   }
+  if (wasRunning) { wasRunning = false; refreshSide(); if ((location.hash || "#jobs").startsWith("#jobs") && !$(".drawer")) loadJobs(); }
   const sched = h && h.schedule && h.schedule.enabled ? ` · scheduled ${h.schedule.times.join(" and ")}` : "";
-  const failed = h && h.last_exit && h.last_exit !== 0 ? ` · last run stopped early (see Settings → Runs)` : "";
+  const failed = h && h.error ? ` · <b>${esc(h.error)}</b>` : h && h.last_exit && h.last_exit !== 0 ? ` · last run stopped early (see Settings → Runs)` : "";
   if (!h) {
     bar.innerHTML = `<span class="dot"></span><span>${last ? `Last run ${ago(last.started_at)}` : "No runs yet"}.</span>
       <span class="grow"></span><span class="small">Run now needs the helper: start Job Copilot with <b>Start Job Copilot</b> or <code>./jc start</code>, or ask Claude “run the job copilot”.</span>`;
@@ -770,7 +850,10 @@ async function pollRun() {
     if (hours > 12) bar.classList.add("nudge");
     bar.innerHTML = `<span class="dot"></span><span>${last ? `Last run ${ago(last.started_at)}` : "No runs yet"}${sched}${failed}</span>
       ${hours > 12 ? `<b>${last ? "It's been a while: run now?" : "Ready for your first run?"}</b>` : ""}
-      <span class="grow"></span><button class="primary small" id="run-now">Run now</button>`;
+      <span class="grow"></span>${sum.queued ? `<button class="small" id="run-tailor">Tailor queue (${sum.queued})</button>` : ""}
+      <button class="primary small" id="run-now">Run now</button>`;
+    const tq = $("#run-tailor");
+    if (tq) tq.onclick = tailorNow;
     $("#run-now").onclick = async () => {
       const r = await helper("/run", { kind: "manual" });
       if (!r.ok) { toast(r.error); return; }
@@ -783,6 +866,7 @@ async function pollRun() {
 // ------------------------------------------------------------ boot
 (async () => {
   MASTERS = await api("/masters").catch(() => []);
+  BOARDS = await api("/boards").catch(() => []);
   route();
   pollRun();
 })();

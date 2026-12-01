@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -19,7 +20,7 @@ import sys
 import threading
 import time
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -53,9 +54,18 @@ ALLOWED_TOOLS = ["ToolSearch", "mcp__job-copilot", "mcp__resume-matcher", "mcp__
 PROMPT = ("Run the Job Copilot now (run kind: {kind}). Call get_run_context and follow its 'playbook' "
           "exactly, step by step, reporting progress as you go. Never submit applications. "
           "Finish with finish_run.")
+TAILOR_TOOLS = ["ToolSearch", "mcp__job-copilot", "mcp__resume-matcher"]
+TAILOR_PROMPT = ("Tailor the jobs queued in Job Copilot. Call get_tailor_context and follow its 'playbook' exactly, "
+                 "reporting progress as you go. Don't search for or score jobs. Never submit applications. "
+                 "Finish with finish_run.")
+KINDS = ("manual", "scheduled", "tailor")
+# What Claude prints when it can't work, so the dashboard can say why a run stopped.
+PROBLEMS = [(r"hit your .{0,40}limit.*", None), (r"payment is past due", "Claude says a payment is past due. Check claude.ai/settings/billing."),
+            (r"Not logged in|Please run /login", "Claude Code isn't signed in. Run: claude auth login")]
 
 state = {"proc": None, "kind": None, "started": None, "log": None, "last_exit": None,
-         "last_finished": None, "restore": None, "last_sched": None}
+         "last_finished": None, "restore": None, "last_sched": None,
+         "error": None, "stopped": False, "tailor_next": False}
 lock = threading.Lock()
 
 
@@ -69,15 +79,21 @@ def claude_bin() -> str | None:
 
 
 def start_run(kind: str) -> dict:
+    if kind not in KINDS:
+        return {"ok": False, "error": "Unknown kind of run."}
     with lock:
         if state["proc"] and state["proc"].poll() is None:
+            if kind == "tailor":
+                state["tailor_next"] = True
+                return {"ok": True, "waiting": True}
             return {"ok": False, "error": "A run is already in progress."}
         exe = claude_bin()
         if not exe:
             return {"ok": False, "error": "Claude Code isn't installed on this computer. See the README, step 4."}
         LOGS.mkdir(parents=True, exist_ok=True)
         log = LOGS / f"run-{datetime.now():%Y%m%d-%H%M%S}.log"
-        cmd = [exe, "-p", PROMPT.format(kind=kind), "--allowedTools", *ALLOWED_TOOLS,
+        prompt, tools = (TAILOR_PROMPT, TAILOR_TOOLS) if kind == "tailor" else (PROMPT.format(kind=kind), ALLOWED_TOOLS)
+        cmd = [exe, "-p", prompt, "--allowedTools", *tools,
                "--disallowedTools", "Bash", "Edit", "Write", "NotebookEdit"]
         fh = log.open("w", encoding="utf-8")
         fh.write(f"$ claude -p ... (kind={kind}) started {datetime.now():%Y-%m-%d %H:%M}\n\n")
@@ -87,16 +103,52 @@ def start_run(kind: str) -> dict:
                  if WINDOWS else {"start_new_session": True})
         state.update(proc=subprocess.Popen(cmd, cwd=REPO, stdout=fh, stderr=subprocess.STDOUT,
                                            stdin=subprocess.DEVNULL, **group),
-                     kind=kind, started=datetime.now().isoformat(timespec="seconds"), log=str(log))
-        threading.Thread(target=_wait, args=(state["proc"], fh), daemon=True).start()
+                     kind=kind, started=datetime.now().isoformat(timespec="seconds"), log=str(log),
+                     error=None, stopped=False, tailor_next=False)
+        threading.Thread(target=_wait, args=(state["proc"], fh, utc_now()), daemon=True).start()
         return {"ok": True, "log": log.name}
 
 
-def _wait(proc, fh) -> None:
+def utc_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def problem_in(text: str) -> str | None:
+    for pattern, message in PROBLEMS:
+        m = re.search(pattern, text, re.I)
+        if m:
+            return message or f"Claude stopped: {m.group(0).strip()}"
+    return None
+
+
+def api(path: str, body: dict | None = None) -> dict:
+    req = urllib.request.Request(f"http://127.0.0.1:{JC_PORT}/api{path}",
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.load(r)
+    except Exception:
+        return {}
+
+
+def _wait(proc, fh, since: str) -> None:
     code = proc.wait()
     fh.close()
+    log = tail(state["log"], 8)
+    stopped = state["stopped"]
+    found = problem_in(log)
+    closed = api("/runs/close", {"since": since, "reason": "Stopped by you." if stopped else
+                                 found or "Claude ended without closing the run."}).get("closed", 0)
+    # A finished run may mention limits in its own summary, so its output only counts if it ended badly.
+    bad = bool(code or closed or len(tail(state["log"]).splitlines()) < 6 and found)
     with lock:
-        state.update(last_exit=code, last_finished=datetime.now().isoformat(timespec="seconds"))
+        again = state["tailor_next"] and not stopped and not bad
+        state.update(last_exit=code, last_finished=datetime.now().isoformat(timespec="seconds"), tailor_next=False,
+                     error=(found or "Claude stopped before finishing (see the log in copilot-data/logs).")
+                     if bad and not stopped else None)
+    if again and api("/summary").get("queued"):
+        start_run("tailor")
 
 
 def stop_run() -> dict:
@@ -104,6 +156,7 @@ def stop_run() -> dict:
         p = state["proc"]
         if not p or p.poll() is not None:
             return {"ok": False, "error": "No run in progress."}
+        state["stopped"] = True
         if WINDOWS:
             subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
         else:
@@ -194,6 +247,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {
                 "running": running, "kind": state["kind"], "started": state["started"],
                 "last_exit": state["last_exit"], "last_finished": state["last_finished"],
+                "error": state["error"], "tailor_next": state["tailor_next"],
                 "log_tail": tail(state["log"]), "claude_installed": bool(claude_bin()),
                 "schedule": {"enabled": bool(s.get("schedule_enabled")), "times": s.get("run_times", [])},
                 "restore": state["restore"]})
@@ -223,6 +277,9 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     threading.Thread(target=scheduler, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    # Runs left open by an earlier helper. Recent ones may belong to Claude in the desktop app.
+    old = (datetime.now(timezone.utc) - timedelta(hours=3)).replace(microsecond=0).isoformat()
+    api("/runs/close", {"before": old, "reason": "Closed: it never finished."})
     print(f"Job Copilot helper on http://127.0.0.1:{PORT} (data: {DATA})", flush=True)
     srv.serve_forever()
 

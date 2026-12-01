@@ -8,13 +8,16 @@ in the dashboard at http://localhost:3200.
 from __future__ import annotations
 
 import json
+import re
+import shutil
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
 from mcp.server.fastmcp import FastMCP
 
-from . import db
+from . import cv, db
 
 INSTRUCTIONS = """Job Copilot stores the job search; you do the thinking. The full run playbook is
 RUN.md in the job-copilot repository (get_run_context returns it as 'playbook'). Summary:
@@ -26,9 +29,9 @@ RUN.md in the job-copilot repository (get_run_context returns it as 'playbook').
    watchlist career pages). Send results in batches to add_jobs; duplicates merge automatically.
 3. list_jobs(unscored=True), read each posting, then score_job: eligibility (apply / unclear /
    skip with a reason), fit 0-100, the master CV to use, and a one-line rationale.
-4. get_tailor_queue, then for each job: prepare_job_folder, tailor in Resume Matcher (add_job,
-   tailor_and_verify from the master's rm_resume_id, export_resume_pdf to the container path,
-   set_cover_letter), render_cover_letter_pdf, then save_tailoring.
+4. get_tailor_queue, then for each job: get_cv_outline, build_tailored_cv (a copy of the master
+   Word file with your edits), build_cover_letter, then save_tailoring. To tailor only the queued
+   jobs without searching, start with get_tailor_context instead of get_run_context.
 5. finish_run with counts and a short log.
 Rules: never invent facts; facts of record (employers, titles, dates, certifications, contact
 details) never change; answers come from list_answers and new questions are saved with
@@ -52,7 +55,7 @@ def get_run_context() -> dict:
     con = _con()
     s = db.get_settings(con)
     last_ok = con.execute(
-        "SELECT started_at FROM runs WHERE status='done' ORDER BY id DESC LIMIT 1").fetchone()
+        "SELECT started_at FROM runs WHERE status='done' AND kind!='tailor' ORDER BY id DESC LIMIT 1").fetchone()
     if last_ok:
         since = (datetime.fromisoformat(last_ok[0]) - timedelta(hours=2))
     else:
@@ -67,6 +70,7 @@ def get_run_context() -> dict:
         "queued_by_user": con.execute("SELECT COUNT(*) FROM jobs WHERE status='queued'").fetchone()[0],
         "searches": db.rows(con.execute("SELECT * FROM searches WHERE enabled=1 ORDER BY priority, id")),
         "watchlist": db.rows(con.execute("SELECT * FROM watchlist WHERE enabled=1 ORDER BY id")),
+        "boards": db.rows(con.execute("SELECT * FROM boards WHERE enabled=1 ORDER BY id")),
         "masters": db.rows(con.execute("SELECT * FROM masters WHERE status!='archived' ORDER BY id")),
         "masters_waiting_import": db.rows(con.execute("SELECT * FROM masters WHERE status='waiting_import'")),
         "playbook": (db.APP_DIR / "RUN.md").read_text(encoding="utf-8") if (db.APP_DIR / "RUN.md").exists() else "",
@@ -80,8 +84,31 @@ def get_run_context() -> dict:
 
 
 @mcp.tool()
+def get_tailor_context() -> dict:
+    """Start here to tailor only the jobs the user queued (no searching, no scoring): the tailoring
+    playbook, the settings it needs and the queue."""
+    con = _con()
+    s = db.get_settings(con)
+    run_md = db.APP_DIR / "RUN.md"
+    text = run_md.read_text(encoding="utf-8") if run_md.exists() else ""
+    m = re.search(r"^## 4\. Tailor.*?(?=^## )", text, re.S | re.M)
+    steps = m.group(0) if m else ""
+    keys = ("profile_name", "cover_letter_enabled", "cover_letter_words", "cover_letter_tone", "standard_sentences",
+            "work_authorization", "never_mention", "outreach_enabled", "outreach_words", "page_size")
+    return {
+        "playbook": "Tailor only what the user queued. start_run(kind='tailor') and report_progress(run_id, step) as you go.\n"
+                    "Work through queued_by_user. After the last one call get_tailor_queue(queued_only=True) again and "
+                    "keep going while it returns jobs you haven't tried; the user may add more while you work.\n"
+                    "If one job fails, leave it queued, note why and continue. Do not search, score or add jobs.\n"
+                    "End with finish_run(run_id, stats={tailored, failed}, log).\n\n" + steps,
+        "settings": {k: s[k] for k in keys},
+        "queued_by_user": get_tailor_queue(queued_only=True)["queued_by_user"],
+    }
+
+
+@mcp.tool()
 def start_run(kind: str = "manual") -> dict:
-    """Open a run record. kind: 'scheduled' or 'manual'."""
+    """Open a run record. kind: 'scheduled', 'manual' or 'tailor'."""
     con = _con()
     cur = con.execute("INSERT INTO runs(kind, started_at) VALUES (?, ?)", (kind, db.now()))
     con.commit()
@@ -117,7 +144,7 @@ def add_jobs(jobs: list[dict[str, Any]], run_id: int | None = None) -> dict:
     scope ('qatar' | 'gulf_remote' | 'remote'), work_mode ('onsite' | 'hybrid' | 'remote'),
     employment_type, url (listing), apply_url (direct application page if known), source
     ('linkedin', 'bayt', 'gulftalent', 'naukrigulf', 'indeed', 'workable', 'smartrecruiters',
-    'company', 'watchlist', ...), posted_at (ISO date), description (full text), salary_text,
+    'company', 'watchlist', or the key of a board the user added), posted_at (ISO date), description (full text), salary_text,
     salary_qar_month (number, only if stated). Same company+title+country merges into one job."""
     con = _con()
     results = [db.add_job(con, j, run_id) for j in jobs]
@@ -200,8 +227,8 @@ def score_job(job_id: int, eligibility: str, fit_score: int, master_id: int, rat
 
 
 @mcp.tool()
-def get_tailor_queue() -> dict:
-    """Jobs to tailor now: everything you queued by hand first (not counted against the cap),
+def get_tailor_queue(queued_only: bool = False) -> dict:
+    """Jobs to tailor now (queued_only=True leaves out the automatic ones): everything you queued by hand first (not counted against the cap),
     including re-tailor requests with the user's notes, then eligible jobs at or above the fit
     threshold, highest location priority first, up to today's remaining cap."""
     con = _con()
@@ -210,7 +237,7 @@ def get_tailor_queue() -> dict:
     queued = db.rows(con.execute(
         "SELECT id, title, company, scope, fit_score, master_id, tailor_notes, rm_resume_id AS previous_rm_resume_id"
         " FROM jobs WHERE status='queued' ORDER BY id"))
-    auto = db.rows(con.execute(
+    auto = [] if queued_only else db.rows(con.execute(
         """SELECT id, title, company, scope, fit_score, master_id, tailor_notes FROM jobs
            WHERE status='new' AND eligibility='apply' AND fit_score>=?
            ORDER BY COALESCE(location_priority, 9), fit_score DESC, COALESCE(posted_at, found_at) DESC
@@ -244,6 +271,98 @@ def prepare_job_folder(job_id: int) -> dict:
     }
 
 
+def _job_master(con, job_id: int) -> tuple[dict, Path]:
+    j = db.get_job(con, job_id)
+    if not j:
+        raise ValueError(f"No job {job_id}")
+    m = j.get("master") or db.row(con.execute(
+        "SELECT * FROM masters WHERE is_fallback=1 AND status!='archived'").fetchone())
+    if not m:
+        raise ValueError("This job has no master CV. Set master_id with score_job or update_job first.")
+    path = db.DATA_ROOT / m["file_path"]
+    if path.suffix.lower() != ".docx":
+        raise ValueError(f"{path.name} isn't a Word .docx file, so use the Resume Matcher route in the playbook.")
+    if not path.exists():
+        raise ValueError(f"Master CV file is missing: {m['file_path']}")
+    return j, path
+
+
+def _keep_earlier(path: Path) -> None:
+    if path.exists():
+        keep = path.parent / "earlier versions"
+        keep.mkdir(exist_ok=True)
+        shutil.move(str(path), str(keep / f"{datetime.now():%Y-%m-%d %H%M%S} {path.name}"))
+
+
+@mcp.tool()
+def get_cv_outline(job_id: int) -> dict:
+    """The master CV for this job, paragraph by paragraph: id, kind, text. Editable kinds: profile,
+    competencies, bullet, skills. Everything else (name, headline, employers, titles, dates,
+    certifications, education, headings) is locked. Also returns the posting and the user's notes."""
+    j, path = _job_master(_con(), job_id)
+    return {
+        "title": j["title"], "company": j["company"], "description": j["description"],
+        "country": j["country"], "work_mode": j["work_mode"], "apply_url": j["apply_url"],
+        "tailor_notes": j["tailor_notes"], "master": path.name,
+        "paragraphs": [{k: b[k] for k in ("id", "kind", "section", "text")} for b in cv.outline(path)],
+    }
+
+
+@mcp.tool()
+def build_tailored_cv(job_id: int, edits: dict[str, str], orders: list[list[str]] | None = None) -> dict:
+    """Make the tailored CV (Word and PDF) as a copy of the master, so it looks exactly like it.
+    edits: {paragraph id: new text}. orders: lists of ids in their new order; each must hold every
+    bullet of one block, every skills line, or every group heading under one employer (a group
+    brings its bullets). Refused: changed or dropped numbers, names or tools that aren't in the
+    master, locked paragraphs, text too long for the layout. Fix what the error names and call again."""
+    con = _con()
+    j, master = _job_master(con, job_id)
+    info = prepare_job_folder(job_id)
+    folder = db.APPLICATIONS / info["folder"]
+    stem = info["cv_file"][:-4]
+    work = folder / ".building.docx"
+    try:
+        cv.build(master, {"edits": edits, "orders": orders or []}, work, banned_source=j["description"],
+                 never_mention=db.get_settings(con)["never_mention"])
+        pdf, pages = cv.to_pdf(work)
+        limit = cv.page_count(master)
+        if pages > limit:
+            raise cv.PlanError(f"The CV grew to {pages} pages (master has {limit}). Shorten some edits.")
+        for src, name in ((work, f"{stem}.docx"), (pdf, f"{stem}.pdf")):
+            _keep_earlier(folder / name)
+            src.replace(folder / name)
+    finally:
+        for leftover in (work, folder / ".building.pdf"):
+            leftover.unlink(missing_ok=True)
+    return {"cv_file": f"{stem}.pdf", "word_file": f"{stem}.docx", "pages": pages, "master_pages": limit,
+            "edited": len(edits)}
+
+
+@mcp.tool()
+def build_cover_letter(job_id: int, text: str) -> dict:
+    """Make the cover letter (Word and PDF) under the master CV's name and contact block.
+    text: the whole letter, paragraphs separated by blank lines, from greeting to name."""
+    con = _con()
+    _, master = _job_master(con, job_id)
+    cv.check_never(text, db.get_settings(con)["never_mention"])
+    info = prepare_job_folder(job_id)
+    folder = db.APPLICATIONS / info["folder"]
+    stem = info["cover_file"][:-4]
+    work = folder / ".building.docx"
+    try:
+        cv.cover_letter(master, text, work)
+        pdf, pages = cv.to_pdf(work)
+        if pages > 1:
+            raise cv.PlanError("The letter runs past one page. Shorten it.")
+        for src, name in ((work, f"{stem}.docx"), (pdf, f"{stem}.pdf")):
+            _keep_earlier(folder / name)
+            src.replace(folder / name)
+    finally:
+        for leftover in (work, folder / ".building.pdf"):
+            leftover.unlink(missing_ok=True)
+    return {"cover_file": f"{stem}.pdf", "pages": pages}
+
+
 @mcp.tool()
 def render_cover_letter_pdf(job_id: int, rm_resume_id: str, page_size: str = "A4") -> dict:
     """Render the cover letter stored on a tailored resume (set_cover_letter in Resume Matcher)
@@ -255,7 +374,9 @@ def render_cover_letter_pdf(job_id: int, rm_resume_id: str, page_size: str = "A4
     info = prepare_job_folder(job_id)
     base = db.get_settings(con)["resume_matcher_url"]
     r = httpx.get(f"{base}/api/v1/resumes/{rm_resume_id}/cover-letter/pdf",
-                  params={"pageSize": page_size}, timeout=120)
+                  params={"pageSize": page_size}, timeout=120,
+                  # Resume Matcher only answers to localhost, not to its container name.
+                  headers={"Host": "localhost:3000"})
     if r.status_code != 200:
         raise RuntimeError(f"Resume Matcher returned {r.status_code}: {r.text[:300]}")
     path = db.APPLICATIONS / info["folder"] / info["cover_file"]
@@ -264,12 +385,13 @@ def render_cover_letter_pdf(job_id: int, rm_resume_id: str, page_size: str = "A4
 
 
 @mcp.tool()
-def save_tailoring(job_id: int, rm_job_id: str, rm_resume_id: str, cv_file: str,
-                   cover_letter: str, cover_file: str = "",
+def save_tailoring(job_id: int, cv_file: str, cover_letter: str = "", cover_file: str = "",
+                   rm_job_id: str = "", rm_resume_id: str = "",
                    screening: list[dict[str, Any]] | None = None, outreach: str = "",
                    notes: str = "") -> dict:
     """Record a finished tailoring and move the job to 'tailored' for the user's review.
-    cv_file / cover_file: file names inside the job folder (from prepare_job_folder).
+    cv_file / cover_file: file names inside the job folder (from build_tailored_cv and
+    build_cover_letter). rm_job_id / rm_resume_id only for the Resume Matcher route.
     screening: [{question, answer, answer_id?, needs_review: bool}] for questions this
     application is known to ask. Also writes answers.md and cover-letter.md into the folder."""
     con = _con()
@@ -288,9 +410,10 @@ def save_tailoring(job_id: int, rm_job_id: str, rm_resume_id: str, cv_file: str,
     if outreach:
         lines += ["## Message to the hiring manager", "", outreach, ""]
     (folder / "answers.md").write_text("\n".join(lines), encoding="utf-8")
-    fields = {"rm_job_id": rm_job_id, "rm_resume_id": rm_resume_id, "cv_file": cv_file,
-              "cover_file": cover_file, "cover_letter": cover_letter, "screening": screening,
+    fields = {"cv_file": cv_file, "cover_file": cover_file, "cover_letter": cover_letter, "screening": screening,
               "outreach": outreach, "tailored_at": db.now(), "status": "tailored"}
+    if rm_resume_id:
+        fields.update(rm_job_id=rm_job_id, rm_resume_id=rm_resume_id)
     if notes:
         fields["notes"] = (j["notes"] + "\n" + notes).strip()
     return db.update_job(con, job_id, fields, event="tailored")
@@ -382,6 +505,19 @@ def update_watchlist(watch_id: int, careers_url: str | None = None, ats: str | N
                     (*vals.values(), watch_id))
         con.commit()
     return db.row(con.execute("SELECT * FROM watchlist WHERE id=?", (watch_id,)).fetchone())
+
+
+@mcp.tool()
+def update_board(board_id: int, result: str) -> dict:
+    """Record a check of a job board the user added. result: one short line the user will read, e.g.
+    '12 postings, 3 relevant' or 'Needs sign-in, nothing read'."""
+    con = _con()
+    con.execute("UPDATE boards SET last_checked=?, last_result=? WHERE id=?", (db.now(), result[:200], board_id))
+    con.commit()
+    b = db.row(con.execute("SELECT * FROM boards WHERE id=?", (board_id,)).fetchone())
+    if not b:
+        raise ValueError(f"No board {board_id}")
+    return b
 
 
 def main() -> None:

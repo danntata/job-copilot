@@ -11,9 +11,9 @@ from pathlib import Path
 from . import mcp_server
 
 TOOLS = {name: getattr(mcp_server, name) for name in (
-    "get_run_context", "start_run", "report_progress", "finish_run", "add_jobs", "list_jobs", "get_job", "score_job",
-    "get_tailor_queue", "prepare_job_folder", "render_cover_letter_pdf", "save_tailoring",
-    "update_job", "list_answers", "save_answer", "set_master_resume_id", "update_watchlist")}
+    "get_run_context", "get_tailor_context", "start_run", "report_progress", "finish_run", "add_jobs", "list_jobs", "get_job", "score_job",
+    "get_tailor_queue", "get_cv_outline", "build_tailored_cv", "build_cover_letter", "prepare_job_folder", "render_cover_letter_pdf", "save_tailoring",
+    "update_job", "list_answers", "save_answer", "set_master_resume_id", "update_watchlist", "update_board")}
 
 
 def main() -> None:

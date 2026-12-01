@@ -70,6 +70,17 @@ CREATE TABLE IF NOT EXISTS watchlist (
     last_checked TEXT,
     notes TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS boards (   -- job boards the user added
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,       -- what searches.sources and jobs.source hold; never changes
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    search_url TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_checked TEXT,
+    last_result TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY,
     dedupe_key TEXT NOT NULL UNIQUE,
@@ -173,6 +184,7 @@ DEFAULT_SETTINGS = {
     "fit_threshold": 70,
     "run_times": ["07:00", "17:00"],
     "schedule_enabled": False,
+    "auto_tailor": True,                    # start tailoring as soon as a job is queued
     "timezone": "Asia/Qatar",
     "first_run_lookback_days": 7,
     # Filters
@@ -321,6 +333,8 @@ def dedupe_key(title: str, company: str, country: str) -> str:
     return f"{_norm(company, company=True)}|{_norm(title)}|{_norm(country)}"
 
 
+BUILT_IN_SOURCES = {"linkedin", "bayt", "gulftalent", "naukrigulf", "indeed", "workable", "smartrecruiters",
+                    "remote_boards", "watchlist", "company", "greenhouse", "lever", "ashby"}
 SOURCE_RANK = {"company": 0, "watchlist": 0, "greenhouse": 0, "lever": 0, "ashby": 0,
                "workable": 1, "smartrecruiters": 1, "bayt": 2, "gulftalent": 2,
                "naukrigulf": 2, "indeed": 3, "linkedin": 4}

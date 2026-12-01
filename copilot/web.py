@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import os
 import re
@@ -49,7 +51,7 @@ def summary():
     by_status = {r["status"]: r["n"] for r in c.execute(
         "SELECT status, COUNT(*) n FROM jobs GROUP BY status")}
     s = db.get_settings(c)
-    last = db.row(c.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone())
+    last = db.row(c.execute("SELECT * FROM runs WHERE kind!='tailor' ORDER BY id DESC LIMIT 1").fetchone())
     review_answers = c.execute(
         "SELECT COUNT(*) FROM answers WHERE status='needs_review'").fetchone()[0]
     due = c.execute(
@@ -60,6 +62,8 @@ def summary():
         "total": sum(by_status.values()),
         "tailored_today": db.tailored_today(c),
         "daily_cap": s["daily_cap"],
+        "queued": by_status.get("queued", 0),
+        "auto_tailor": s["auto_tailor"],
         "last_run": last,
         "answers_to_review": review_answers,
         "follow_ups_due": due,
@@ -190,6 +194,19 @@ def runs(limit: int = 30):
     return db.rows(con().execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)))
 
 
+@app.post("/api/runs/close")
+def close_runs(body: dict = Body(...)):
+    """Mark runs that ended without finish_run as failed. The helper calls this when Claude exits.
+    Only runs started between 'since' and 'before' (ISO, UTC) are touched."""
+    c = con()
+    cur = c.execute("UPDATE runs SET status='failed', finished_at=?, step='', log=log || ? WHERE status='running'"
+                    " AND started_at>=? AND started_at<=?",
+                    (db.now(), (body.get("reason") or "Stopped before finishing.")[:500],
+                     body.get("since") or "", body.get("before") or db.now()))
+    c.commit()
+    return {"closed": cur.rowcount}
+
+
 # --------------------------------------------------- searches / watchlist
 
 def _crud(table: str, fields: set[str], json_fields: set[str] = frozenset()):
@@ -230,6 +247,118 @@ def _crud(table: str, fields: set[str], json_fields: set[str] = frozenset()):
 _crud("searches", {"name", "title_group", "scopes", "keywords", "sources", "priority", "enabled", "notes", "locations"},
       {"scopes", "keywords", "sources", "locations"})
 _crud("watchlist", {"company", "sector", "careers_url", "ats", "enabled", "notes"})
+
+
+# -------------------------------------------------------------- job boards
+
+def _site(raw: str) -> tuple[str, str]:
+    """(address, host without www) for a public http(s) address, or a 400 saying what's wrong."""
+    raw = (raw or "").strip()
+    if raw and not re.match(r"^[a-z][a-z0-9+.-]*:", raw, re.I):
+        raw = "https://" + raw
+    try:
+        u = urlsplit(raw)
+        host = (u.hostname or "").lower()
+        u.port     # raises if it isn't a valid port
+    except ValueError:
+        raise HTTPException(400, "That web address isn't valid")
+    if u.scheme not in ("http", "https") or re.search(r"\s", raw) or "." not in host:
+        raise HTTPException(400, "Enter the board's web address, like https://www.example.com/jobs")
+    if u.username or u.password:
+        raise HTTPException(400, "Leave the sign-in details out of the web address")
+    try:
+        public = ipaddress.ip_address(host).is_global
+    except ValueError:
+        public = not host.endswith((".local", ".localhost", ".internal"))
+    if not public:
+        raise HTTPException(400, "That address is on this computer or network, not a public job board")
+    return raw, host.removeprefix("www.")
+
+
+def _same_page(url: str) -> str:
+    u = urlsplit(url)
+    return f"{(u.hostname or '').lower().removeprefix('www.')}{u.path.rstrip('/')}?{u.query}"
+
+
+def _board_fields(c, body: dict, old: dict | None = None) -> dict:
+    v = {k: body[k] for k in ("name", "url", "search_url", "notes", "enabled") if k in body}
+    for k in ("name", "url", "search_url", "notes"):
+        if k in v:
+            v[k] = str(v[k] or "").strip()[:1000]
+    if "enabled" in v:
+        v["enabled"] = 1 if v["enabled"] else 0
+    merged = {"name": "", "url": "", "search_url": "", **(old or {}), **v}
+    if not merged["name"]:
+        raise HTTPException(400, "Give the board a name")
+    if "url" in v or not old:
+        merged["url"] = v["url"] = _site(merged["url"])[0]
+        for r in c.execute("SELECT id, name, url FROM boards"):
+            if r["id"] != (old or {}).get("id") and _same_page(r["url"]) == _same_page(v["url"]):
+                raise HTTPException(400, f"You already added this address as {r['name']}")
+    if merged["search_url"] and ("search_url" in v or "url" in v):
+        link, host = _site(merged["search_url"])
+        site = _site(merged["url"])[1]
+        if host != site and not host.endswith("." + site) and not site.endswith("." + host):
+            raise HTTPException(400, "The search link must be on the same site as the board")
+        if "{keyword}" not in link:
+            raise HTTPException(400, "Put {keyword} where the job title goes in the search link")
+        if set(re.findall(r"\{(.*?)\}", link)) - {"keyword", "country"}:
+            raise HTTPException(400, "The search link can only use {keyword} and {country}")
+        v["search_url"] = link
+    return v
+
+
+def _board(c, board_id: int) -> dict:
+    b = db.row(c.execute("SELECT * FROM boards WHERE id=?", (board_id,)).fetchone())
+    if not b:
+        raise HTTPException(404, "not found")
+    return b
+
+
+def _edit_sources(c, change) -> None:
+    for r in c.execute("SELECT id, sources FROM searches").fetchall():
+        c.execute("UPDATE searches SET sources=? WHERE id=?", (json.dumps(change(json.loads(r["sources"] or "[]"))), r["id"]))
+
+
+@app.get("/api/boards")
+def list_boards():
+    return db.rows(con().execute("SELECT * FROM boards ORDER BY name COLLATE NOCASE"))
+
+
+@app.post("/api/boards")
+def create_board(body: dict = Body(...)):
+    c = con()
+    v = _board_fields(c, body)
+    base = re.sub(r"[^a-z0-9]+", "_", v["name"].lower()).strip("_")[:40] or "board"
+    taken = db.BUILT_IN_SOURCES | {r["key"] for r in c.execute("SELECT key FROM boards")}
+    key, n = base, 2
+    while key in taken:
+        key, n = f"{base}_{n}", n + 1
+    cur = c.execute("INSERT INTO boards(key, name, url, search_url, notes) VALUES (?,?,?,?,?)",
+                    (key, v["name"], v["url"], v.get("search_url", ""), v.get("notes", "")))
+    _edit_sources(c, lambda s: [*s, key])
+    c.commit()
+    return _board(c, cur.lastrowid)
+
+
+@app.put("/api/boards/{board_id}")
+def update_board(board_id: int, body: dict = Body(...)):
+    c = con()
+    v = _board_fields(c, body, _board(c, board_id))
+    if v:
+        c.execute(f"UPDATE boards SET {', '.join(f'{k}=?' for k in v)} WHERE id=?", (*v.values(), board_id))
+        c.commit()
+    return _board(c, board_id)
+
+
+@app.delete("/api/boards/{board_id}")
+def delete_board(board_id: int):
+    c = con()
+    key = _board(c, board_id)["key"]
+    c.execute("DELETE FROM boards WHERE id=?", (board_id,))
+    _edit_sources(c, lambda s: [x for x in s if x != key])
+    c.commit()
+    return {"deleted": board_id}
 
 
 # -------------------------------------------------------------------- jobs

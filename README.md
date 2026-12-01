@@ -199,13 +199,17 @@ powershell -ExecutionPolicy Bypass -File .\jc.ps1 something
 
 1. Double-click **Start Job Copilot** (`Start Job Copilot.bat` on Windows).
 2. If the bar says *It's been a while: run now?*, press **Run now**.
-3. Open **Review**. For each application, read the tailored CV, cover letter and answers, then
+3. To tailor more jobs, press **Tailor this** on any of them in **Jobs**. Claude starts straight away, without a
+   full run. To collect several first, untick *Tailor as soon as I queue a job* in Settings, then press **Tailor queue**.
+   Tailored CVs are copies of your master Word file, saved as PDF and Word.
+   To search a site that isn't built in, add it in **Searches → Job boards**.
+4. Open **Review**. For each application, read the tailored CV, cover letter and answers, then
    **Approve for prefill**, or write **Notes to Claude** and **Re-tailor**.
-4. To fill in the forms, open the Claude app with the **Claude in Chrome** extension and say:
+5. To fill in the forms, open the Claude app with the **Claude in Chrome** extension and say:
    *"Prefill my approved Job Copilot applications in Chrome."* Claude opens each employer's form,
    fills it in and stops. Check it and **press submit yourself**, then click **I submitted it**.
-5. Use **Tracker** to follow up. Cards turn amber when a follow-up is due.
-6. When you're done, double-click **Stop Job Copilot** (`.bat` on Windows).
+6. Use **Tracker** to follow up. Cards turn amber when a follow-up is due.
+7. When you're done, double-click **Stop Job Copilot** (`.bat` on Windows).
 
 **Automatic runs:** in Settings → Runs, tick *Also run automatically* and choose times. They only
 happen while the computer is on and Job Copilot is started.
