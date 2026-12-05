@@ -44,10 +44,22 @@ def _q(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
+ALIASES = {"location": ["candidate-location"]}     # Greenhouse: the city search box
+
+
 def _target(page, f: dict):
     key = f["key"]
+    for alias in ALIASES.get(key, []):
+        loc = page.locator(f'[id="{alias}"]')
+        if loc.count():
+            return loc
     for sel in (f'[id="{_q(key)}"]', f'[name="{_q(key)}"]'):
         loc = page.locator(sel)
+        if loc.count():
+            return loc
+    box = page.locator(f'[data-field-path="{_q(key)}"]')    # Ashby wraps each question in one of these
+    if box.count():
+        loc = box.first.locator("input:not([type=hidden]), textarea, select")
         if loc.count():
             return loc
     label = (f.get("label") or "").strip()[:80]
@@ -70,18 +82,28 @@ def _combobox(page, loc, answer: str) -> None:
     el = loc.first
     el.click()
     el.fill("")
-    el.type(answer, delay=15)
-    opt = page.get_by_role("option", name=answer, exact=True)
-    try:
-        opt.first.wait_for(state="visible", timeout=5000)
-    except Exception:
-        opt = page.get_by_role("option").filter(has_text=answer)
-        try:
-            opt.first.wait_for(state="visible", timeout=2000)
-        except Exception:
-            raise NeedsYou(f"Couldn't choose '{answer}' in a search box") from None
-    opt.first.click()
-    page.wait_for_timeout(150)
+    el.type(answer.split(",")[0].strip(), delay=15)   # 'Doha, Qatar' -> search 'Doha'
+    words = [w for w in re.split(r"[\s,]+", answer.lower()) if w]
+    deadline = time.time() + 6
+    while time.time() < deadline:
+        page.wait_for_timeout(300)
+        opts = page.get_by_role("option")
+        texts = [opts.nth(i).inner_text().strip() for i in range(min(opts.count(), 50))]
+        pick = next((i for i, t in enumerate(texts) if t.lower() == answer.lower()), None)
+        if pick is None:
+            pick = next((i for i, t in enumerate(texts) if all(w in t.lower() for w in words)), None)
+        if pick is not None:
+            opts.nth(pick).click()
+            page.wait_for_timeout(200)
+            return
+    raise NeedsYou(f"Couldn't choose '{answer}' in a search box")
+
+
+def _yes_no_button(box, answer: str):
+    button = box.locator("xpath=ancestor::*[.//button][1]").get_by_role("button", name=answer, exact=True)
+    if not button.count():
+        raise NeedsYou(f"Couldn't find the '{answer}' button")
+    return button.first
 
 
 def fill_field(page, f: dict, files: dict) -> None:
@@ -119,6 +141,10 @@ def fill_field(page, f: dict, files: dict) -> None:
             raise NeedsYou(f"'{answer}' isn't a choice for '{f['label']}' any more")
         choice.first.check()
         return
+    if itype == "checkbox" and not first.is_visible():   # Ashby: Yes / No buttons over a hidden box
+        _yes_no_button(first, str(answer)).click()
+        page.wait_for_timeout(150)
+        return
     if itype == "checkbox":                       # yes/no or consent as one box
         (first.check if str(answer).lower() == "yes" else first.uncheck)()
         return
@@ -148,13 +174,19 @@ def check_field(page, f: dict) -> bool:
         return all(page.locator(f'[name="{_q(f["key"])}"][value="{_q(v)}"]').first.is_checked() for v in answer)
     if itype == "radio" or (itype == "checkbox" and f["type"] == "select"):
         return page.locator(f'[name="{_q(f["key"])}"][value="{_q(str(answer))}"]').first.is_checked()
+    if itype == "checkbox" and not first.is_visible():
+        try:
+            return _yes_no_button(first, str(answer)).get_attribute("aria-pressed") == "true"
+        except NeedsYou:
+            return False
     if itype == "checkbox":
         return first.is_checked() == (str(answer).lower() == "yes")
     if first.evaluate("e => e.tagName") == "SELECT":
         return first.evaluate("e => e.options[e.selectedIndex] ? e.options[e.selectedIndex].text.trim() : ''") == str(answer)
     value = first.input_value()
     if (first.get_attribute("role") or "") == "combobox" or f["type"] in ("select", "yesno"):
-        return value.strip() == str(answer) or str(answer) in _near_text(loc)
+        near = _near_text(loc).lower()
+        return value.strip() == str(answer) or all(w in near for w in re.split(r"[\s,]+", str(answer).lower()) if w)
     return value.strip() == str(answer).strip()
 
 
@@ -184,8 +216,8 @@ UNREVIEWED_JS = """(keys) => {
 }"""
 
 
-def unreviewed_required(page, fields: list[dict]) -> list[str]:
-    keys = [f["key"] for f in fields if f.get("answer") not in (None, "", [])]
+def unreviewed_required(page, fields: list[dict], extra: list[str] = ()) -> list[str]:
+    keys = [f["key"] for f in fields if f.get("answer") not in (None, "", [])] + list(extra)
     return page.evaluate(UNREVIEWED_JS, keys)
 
 
@@ -211,7 +243,8 @@ def errors_showing(page) -> str:
 
 
 def submit_button(page):
-    for loc in (page.get_by_role("button", name=SUBMIT_NAME), page.locator('input[type="submit"]')):
+    for loc in (page.locator('button[type="submit"]'), page.get_by_role("button", name=re.compile(r"submit", re.I)),
+                page.locator('input[type="submit"]'), page.get_by_role("button", name=SUBMIT_NAME)):
         for i in range(loc.count()):
             if loc.nth(i).is_visible():
                 return loc.nth(i)
@@ -228,15 +261,37 @@ def confirmed(page) -> bool:
 
 # ---------------------------------------------------------------- one form
 
+def _phone_country(page, fields: list[dict]) -> list[str]:
+    """Greenhouse puts a country picker on the phone number. Use the country from the location answer."""
+    box = page.locator('[id="country"][role="combobox"]')
+    if not box.count():
+        return []
+    place = next((str(f.get("answer")) for f in fields if f["key"] == "location" and f.get("answer")), "")
+    if not place:
+        place = next((str(f.get("answer")) for f in fields if "country of residen" in f["label"].lower() and f.get("answer")), "")
+    country = place.split(",")[-1].strip()
+    if not country:
+        raise NeedsYou("The phone number needs a country and there's no location answer to take it from")
+    _combobox(page, box, country)
+    return ["country"]
+
+
 def fill_form(page, job: dict, files: dict) -> None:
+    try:
+        page.wait_for_selector("input:not([type=hidden]), textarea, select", timeout=20000)
+    except Exception:
+        raise NeedsYou("The form didn't appear") from None
     if signin_page(page) or (SIGNIN.search(page.title() or "") and not page.locator("form").count()):
         raise NeedsYou("The site asks you to sign in first")
+    extra = []
     for f in job["fields"]:
         fill_field(page, f, files)
+        extra += ALIASES.get(f["key"], []) if f.get("answer") not in (None, "", []) else []
+    extra += _phone_country(page, job["fields"])
     for f in job["fields"]:
         if not check_field(page, f):
             raise NeedsYou(f"Couldn't confirm the answer to '{f['label']}'")
-    missing = unreviewed_required(page, job["fields"])
+    missing = unreviewed_required(page, job["fields"], extra)
     if missing:
         raise NeedsYou("A required question wasn't in the form you reviewed: " + "; ".join(missing[:3]))
     if challenge_showing(page):
@@ -253,6 +308,7 @@ def run(job: dict, files: dict, shots: Path | None = None, *, dry_run: bool = Fa
     with sync_playwright() as pw:
         browser = (launch or pw.chromium.launch)(headless=headless)
         context = browser.new_context()
+        context.set_default_timeout(8000)
         page = context.new_page()
         pressed = False
         try:
