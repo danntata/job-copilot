@@ -98,7 +98,8 @@ tidy it. Tailoring and scoring depend on it. If a source gives only a teaser, re
   the owner's ("remote, US only", "must be based in the UK", "remote within Germany", EU-only
   contracts, country payroll only). `skip` with a reason for: authorisation or
   residence required elsewhere, nationals-only (e.g. Qatarization), security clearance, a
-  mandatory language not in `settings.languages`, wrong field, salary stated below the floor.
+  mandatory language not in `settings.languages`, wrong field. Pay is never a reason to skip or to
+  score lower: a stated salary below what the owner wants still gets scored on fit (mention it in the rationale).
 - **fit_score** 0-100: title and duties closeness (largest share), `location_priority` (1 is best),
   freshness, direct apply route. The owner is a senior, broadly experienced security professional, so
   a cybersecurity tool, vendor or method missing from the master is **not** a reason to score lower;

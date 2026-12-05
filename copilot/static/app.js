@@ -893,8 +893,6 @@ async function viewSettings() {
         <div class="field"><label>Only find jobs posted in the last (days)</label>${num("max_posting_age_days", 'min="1" max="30"')}</div>
         <div class="field">${chk("remote_only", "Only remote jobs I can do from where I live")}
           <span class="hint">Leaves out on-site and hybrid jobs, and remote jobs limited to another country.</span></div>
-        <div class="field"><label>Minimum Gulf salary when stated (QAR per month)</label>${num("gulf_min_salary_qar_month", 'step="500" placeholder="No floor"')}</div>
-        <div class="field"><label>Minimum remote salary when stated (USD per year)</label>${num("remote_min_salary_usd_year", 'step="1000" placeholder="No floor"')}</div>
       </div>
     </div>
     <h2>Tailoring</h2>

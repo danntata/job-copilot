@@ -204,8 +204,6 @@ DEFAULT_SETTINGS = {
     "max_posting_age_days": 2,              # only find jobs posted within this many days
     "remote_only": False,                   # only remote jobs that can be done from where the owner lives
     # Filters
-    "gulf_min_salary_qar_month": None,
-    "remote_min_salary_usd_year": None,
     "languages": ["English"],
     "work_authorization": [],
     "location_presets": {

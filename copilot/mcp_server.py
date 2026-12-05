@@ -206,7 +206,7 @@ def score_job(job_id: int, eligibility: str, fit_score: int, master_id: int, rat
     """Record the assessment of a job.
     eligibility: 'apply' (you can legally take it), 'unclear' (remote, no restriction stated),
     'skip' (needs authorisation/residence elsewhere, nationals only, clearance, mandatory
-    non-English language, wrong field, or Gulf salary stated below the floor).
+    non-English language, or wrong field). Never skip or mark down a job for its stated pay.
     fit_score 0-100: skills overlap with the chosen master (largest share), title closeness,
     location (Qatar highest, then Gulf remote, then remote), freshness, direct apply route.
     master_id: which of the four master CVs fits best. skip jobs get status 'skipped'."""
