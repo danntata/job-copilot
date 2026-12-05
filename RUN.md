@@ -24,12 +24,16 @@ item whose `description` lines are bullets (a `stringList` prints as one comma-j
 ## 2. Search
 
 For every enabled search, for every location (`country` + `modes` + `priority`), search the
-search's sources for postings since `since`. A location of `Anywhere` means remote roles open
-worldwide. Sources and what works:
+search's sources for postings since `since` (the owner's `max_posting_age_days`, 2 by default). Use
+each source's smallest date filter that still covers it, and don't add a job whose posting date is
+older than `since`; if a source gives no date, keep it only when the page shows it is recent. A
+location of `Anywhere` means remote roles open worldwide. When `settings.remote_only` is on, search
+remote roles only and don't add on-site or hybrid jobs, or remote jobs limited to a country or region
+the owner doesn't live in (see Score). Sources and what works:
 
 | Source | How | Notes |
 |---|---|---|
-| LinkedIn | Apify `valig/linkedin-jobs-scraper` | `keywords` accepts `A OR "B C"`; `location` = country; `datePosted` r86400 / r604800. Remote: add `urlParam` `f_WT=2`. |
+| LinkedIn | Apify `valig/linkedin-jobs-scraper` | `keywords` accepts `A OR "B C"`; `location` = country; `datePosted` r86400 (24 hours) or r172800 (2 days) rather than r604800. Remote: add `urlParam` `f_WT=2`. |
 | Indeed | Apify `valig/indeed-jobs-scraper` | Ignores OR: one plain term per run. `country` = ISO code (qa, ae, sa…). |
 | NaukriGulf | Apify `blackfalcondata/naukrigulf-scraper` | `query` comma list works; `location` = country; `datePosted` days. |
 | GulfTalent | Apify `blackfalcondata/gulftalent-scraper` | Ignores `query`; use `startUrls` of its IT category page for the country. |
@@ -70,7 +74,7 @@ Never use API Anything's LinkedIn operations.
 - Always finish with `update_board(board_id, result)`: one short line, including when it failed.
 
 **Cover everything.** Run every keyword of every enabled search, not one combined query, on each of its
-sources and locations. `since` overlaps earlier runs on purpose. Keep any security, risk, GRC, audit,
+sources and locations. Runs overlap on purpose; duplicates merge. Keep any security, risk, GRC, audit,
 compliance, privacy, cloud, DevSecOps or infrastructure-security title, at any level, whatever tools it
 names: the owner would rather see too many jobs than miss one. Only drop titles from other fields.
 Say in the log which keyword, source and location combinations you did not reach.
@@ -88,7 +92,11 @@ tidy it. Tailoring and scoring depend on it. If a source gives only a teaser, re
 
 - **eligibility**: `apply` if the owner can legally take it (on-site/hybrid only in countries in
   `settings.work_authorization`; remote if the posting allows working from the owner's location).
-  `unclear` when remote with no stated restriction. `skip` with a reason for: authorisation or
+  `unclear` when remote with no stated restriction. When `settings.remote_only` is on, `skip` every
+  on-site and hybrid job, wherever it is, and every remote job that requires living in, being a
+  resident or citizen of, or being authorised to work in a country or region that doesn't include
+  the owner's ("remote, US only", "must be based in the UK", "remote within Germany", EU-only
+  contracts, country payroll only). `skip` with a reason for: authorisation or
   residence required elsewhere, nationals-only (e.g. Qatarization), security clearance, a
   mandatory language not in `settings.languages`, wrong field, salary stated below the floor.
 - **fit_score** 0-100: title and duties closeness (largest share), `location_priority` (1 is best),
@@ -147,7 +155,10 @@ follow them), then `automatic`. For each job:
    `concepts` may be mentioned as working knowledge. Don't volunteer gaps. No counts, as in the CV. `build_cover_letter(job_id, text)`.
 6. Never mention anything in `settings.never_mention`.
 7. Screening answers from `list_answers(status='approved')`. These are direct questions, so they
-   stay exactly true, including whether something was used in production. For anything missing, draft from the
+   stay exactly true, including whether something was used in production. Salary and notice answers
+   are a starting point, not a fixed figure: when a posting is in another currency, market or level
+   than the bank answer, draft one that fits it and mark it `needs_review`. The owner can edit every
+   answer for each job in Review before applying. For anything missing, draft from the
    CV and `save_answer(..., status='needs_review')` and flag it `needs_review` on the job.
 8. If `settings.outreach_enabled`: a hiring-manager message within `outreach_words`.
 9. `save_tailoring(job_id, cv_file, cover_letter, cover_file, screening, outreach)`.

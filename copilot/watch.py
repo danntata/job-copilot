@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -180,14 +181,33 @@ def check(con, watch_ids: list[int] | None = None, client: httpx.Client | None =
     return out
 
 
+def _cutoff(settings: dict) -> datetime:
+    return datetime.now(timezone.utc) - timedelta(days=int(settings.get("max_posting_age_days") or 2))
+
+
+def too_old(posted_at, cutoff: datetime) -> bool:
+    """True when the posting has a date and it is before the cut-off. Undated postings are kept."""
+    if not posted_at:
+        return False
+    try:
+        when = datetime.fromisoformat(str(posted_at).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when < cutoff
+
+
 def _check_one(con, w: dict, client, keywords: list[str], out: dict) -> int:
     system, slug = w["ats"], w["ats_slug"]
+    settings = db.get_settings(con)
+    cutoff, remote_only = _cutoff(settings), bool(settings.get("remote_only"))
     kept = 0
     for raw in ats.fetch_postings(client, system, slug, w["ats_region"] or ""):
         if not ats.title_matches(ats.title_of(system, raw), keywords):
             continue
         job = ats.to_job(system, raw, w["company"])
-        if not ats.location_fits(job):
+        if too_old(job.get("posted_at"), cutoff) or not ats.location_fits(job, remote_only):
             continue
         if system == "smartrecruiters":
             job = ats.to_job(system, ats.posting_detail(client, system, slug, raw), w["company"])

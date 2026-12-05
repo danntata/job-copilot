@@ -57,12 +57,8 @@ def get_run_context() -> dict:
     s = db.get_settings(con)
     last_ok = con.execute(
         "SELECT started_at FROM runs WHERE status='done' AND kind!='tailor' ORDER BY id DESC LIMIT 1").fetchone()
-    if last_ok:
-        # Boards list postings late and a run may not reach every search; duplicates merge anyway.
-        since = min(datetime.fromisoformat(last_ok[0]) - timedelta(hours=2),
-                    datetime.now(timezone.utc) - timedelta(days=3))
-    else:
-        since = datetime.now(timezone.utc) - timedelta(days=int(s["first_run_lookback_days"]))
+    # Only fresh postings: older ones are usually filled or already seen. Runs overlap on purpose.
+    since = datetime.now(timezone.utc) - timedelta(days=int(s.get("max_posting_age_days") or 2))
     done_today = db.tailored_today(con)
     return {
         "settings": s,

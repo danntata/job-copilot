@@ -132,8 +132,11 @@ def test_end_to_end_scores_and_records(con, master, tmp_path, monkeypatch):  # n
         mcp_server.build_tailored_cv(jid, CLEAN, keywords=kw)
 
 
-def test_search_always_looks_back_three_days(con):  # noqa: F811
+def test_search_only_looks_back_the_posting_age_setting(con):  # noqa: F811
     from datetime import datetime, timedelta, timezone
     mcp_server.finish_run(mcp_server.start_run("manual")["run_id"], {})
-    since = datetime.fromisoformat(mcp_server.get_run_context()["since"])
-    assert datetime.now(timezone.utc) - since > timedelta(days=2, hours=23)
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(mcp_server.get_run_context()["since"])
+    assert timedelta(days=1, hours=23) < age < timedelta(days=2, minutes=1)
+    db.set_settings(con, {"max_posting_age_days": 5})
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(mcp_server.get_run_context()["since"])
+    assert timedelta(days=4, hours=23) < age < timedelta(days=5, minutes=1)

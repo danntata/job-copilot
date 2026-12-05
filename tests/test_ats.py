@@ -89,6 +89,27 @@ def test_location_fits(location, mode, hint, keep):
     assert ats.location_fits({"location": location, "work_mode": mode, "country_hint": hint}) is keep
 
 
+@pytest.mark.parametrize("location, mode, hint, keep", [
+    ("Doha, Qatar", "onsite", "", False),
+    ("Doha, Qatar", "hybrid", "", False),
+    ("Remote - Qatar", "remote", "QA", True),
+    ("Remote", "remote", "", True),
+    ("Fully Remote", "remote", "", True),
+    ("Remote - Worldwide", "remote", "", True),
+    ("EMEA Remote", "remote", "", True),
+    ("Remote (Americas or EMEA)", "remote", "", True),
+    ("Remote - US", "remote", "", False),
+    ("Remote", "remote", "US", False),
+    ("Remote - United Kingdom", "remote", "", False),
+    ("Poland, Remote, Poland", "remote", "pl", False),
+    ("Remote, Europe", "remote", "", False),
+    ("Dubai, UAE", "remote", "AE", False),
+])
+def test_location_fits_remote_only(location, mode, hint, keep):
+    job = {"location": location, "work_mode": mode, "country_hint": hint}
+    assert ats.location_fits(job, remote_only=True) is keep
+
+
 # ------------------------------------------------------------- the five APIs
 
 ASHBY = {"jobs": [{

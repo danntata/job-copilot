@@ -31,13 +31,10 @@ def test_tailor_context_has_only_queued_jobs(con):
     assert mcp_server.get_tailor_queue(queued_only=True)["automatic"] == []
 
 
-def test_tailor_runs_dont_move_the_search_cutoff(con):
+def test_tailor_runs_dont_count_as_the_last_search(con):
     rid = mcp_server.start_run("manual")["run_id"]
     mcp_server.finish_run(rid, {})
-    con.execute("UPDATE runs SET started_at='2026-01-01T00:00:00+00:00' WHERE id=?", (rid,))
-    con.commit()
     mcp_server.finish_run(mcp_server.start_run("tailor")["run_id"], {"tailored": 1})
-    assert mcp_server.get_run_context()["since"].startswith("2025-12-31")
     assert web.summary()["last_run"]["id"] == rid
 
 

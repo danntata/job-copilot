@@ -370,9 +370,10 @@ async function renderReview(id) {
         ${fields.length ? `<p class="small faint" style="margin-top:0">The employer's own form${form.captcha ? ", which has a CAPTCHA: you'll be asked to finish it" : ""}. Changes save as you go and are remembered for next time (consent ticks aren't).</p>
           <div class="appform">${fields.map((f) => formField(f, j)).join("")}</div>`
           : form && form.needs_browser ? `<p class="muted small">This ${esc(form.system)} form is read when you press Prepare.</p>`
-          : screening.length ? screening.map((s, i) => `
+          : screening.length ? `<p class="small faint" style="margin-top:0">Edit any answer for this job; changes save as you go and don't change your answer bank.</p>` + screening.map((s, i) => `
           <div class="qa"><div class="q">${esc(s.question)} ${s.needs_review ? `<span class="tag unclear">check this</span>` : ""}</div>
-          <div class="a"><span>${esc(s.answer)}</span><button class="small" data-copy="${i}">Copy</button></div></div>`).join("")
+          <textarea rows="${Math.min(8, Math.max(2, Math.ceil(String(s.answer || "").length / 70)))}" data-screen="${i}" style="width:100%;margin-top:4px">${esc(s.answer)}</textarea>
+          <div class="row" style="margin-top:4px"><button class="small" data-copy="${i}">Copy</button></div></div>`).join("")
           : `<p class="muted small">This site's form isn't read by the app. Prepare opens it filled in as far as possible for you to finish.</p>`}
         <h3>Message to the hiring manager</h3>
         <textarea rows="6" data-f="outreach" placeholder="Drafted after you apply">${esc(j.outreach)}</textarea>
@@ -425,8 +426,16 @@ async function renderReview(id) {
       el.onchange = () => saveAnswer(el.dataset.key, el.value);
     }
   });
+  $$("[data-screen]", pane).forEach((t) => t.onchange = async () => {
+    const i = +t.dataset.screen;
+    const next = screening.map((s, k) => k === i ? { ...s, answer: t.value, needs_review: false } : s);
+    try { await api(`/jobs/${id}`, { method: "PATCH", body: { screening: next } }); } catch { return; }
+    screening[i] = next[i];
+    toast("Saved");
+  });
   $$("[data-copy]", pane).forEach((b) => b.onclick = () => {
-    navigator.clipboard.writeText(screening[+b.dataset.copy].answer); toast("Copied");
+    const box = $(`[data-screen="${b.dataset.copy}"]`, pane);
+    navigator.clipboard.writeText(box ? box.value : screening[+b.dataset.copy].answer); toast("Copied");
   });
   if (busy) pollSubmits();
 }
@@ -881,7 +890,9 @@ async function viewSettings() {
         <div class="field"><label>Tailored applications per day</label>${num("daily_cap", 'min="1" max="60"')}
           <span class="hint">Jobs you queue by hand don't count toward this.</span></div>
         <div class="field"><label>Minimum fit score to tailor automatically</label>${num("fit_threshold", 'min="0" max="100"')}</div>
-        <div class="field"><label>First run looks back (days)</label>${num("first_run_lookback_days", 'min="1" max="30"')}</div>
+        <div class="field"><label>Only find jobs posted in the last (days)</label>${num("max_posting_age_days", 'min="1" max="30"')}</div>
+        <div class="field">${chk("remote_only", "Only remote jobs I can do from where I live")}
+          <span class="hint">Leaves out on-site and hybrid jobs, and remote jobs limited to another country.</span></div>
         <div class="field"><label>Minimum Gulf salary when stated (QAR per month)</label>${num("gulf_min_salary_qar_month", 'step="500" placeholder="No floor"')}</div>
         <div class="field"><label>Minimum remote salary when stated (USD per year)</label>${num("remote_min_salary_usd_year", 'step="1000" placeholder="No floor"')}</div>
       </div>

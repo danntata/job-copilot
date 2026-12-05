@@ -476,11 +476,30 @@ def job(job_id: int):
     return j
 
 
+def _clean_screening(items) -> list[dict]:
+    """Screening answers as the owner edited them: a list of question/answer pairs, plain text."""
+    if not isinstance(items, list) or len(items) > 100:
+        raise HTTPException(400, "screening must be a list of at most 100 questions")
+    out = []
+    for s in items:
+        if not isinstance(s, dict) or not isinstance(s.get("question"), str) or not isinstance(s.get("answer", ""), str):
+            raise HTTPException(400, "each screening item needs a question and an answer as text")
+        if len(s["question"]) > 2000 or len(s.get("answer", "")) > 20000:
+            raise HTTPException(400, "screening text is too long")
+        item = {"question": s["question"], "answer": s.get("answer", ""), "needs_review": bool(s.get("needs_review"))}
+        if isinstance(s.get("answer_id"), int):
+            item["answer_id"] = s["answer_id"]
+        out.append(item)
+    return out
+
+
 @app.patch("/api/jobs/{job_id}")
 def patch_job(job_id: int, fields: dict = Body(...)):
     allowed = {"status", "notes", "follow_up_date", "eligibility", "skip_reason", "override",
                "cover_letter", "outreach", "screening", "apply_url", "tailor_notes"}
     fields = {k: v for k, v in fields.items() if k in allowed}
+    if "screening" in fields:
+        fields["screening"] = _clean_screening(fields["screening"])
     c = con()
     try:
         if fields.get("status") == "ready":

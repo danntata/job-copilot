@@ -212,3 +212,15 @@ def test_unconfirmed_is_not_sent_again(con, read):  # noqa: F811
     assert "check your email" in web.submit_queue({"ids": [jid]})["refused"][0]["reason"]
     web.patch_job(jid, {"status": "tailored"})
     assert db.get_job(con, jid)["submit_status"] == ""
+
+
+def test_owner_edits_screening_answers_per_job(con):  # noqa: F811
+    jid = tailored_job(con, apply_url="mailto:hr@example.com", screening=[
+        {"question": "Expected salary?", "answer": "18,000 QAR a month", "needs_review": False, "answer_id": 3}])
+    j = web.patch_job(jid, {"screening": [
+        {"question": "Expected salary?", "answer": "USD 120,000 a year", "needs_review": False, "answer_id": 3}]})
+    assert j["screening"] == [{"question": "Expected salary?", "answer": "USD 120,000 a year",
+                               "needs_review": False, "answer_id": 3}]
+    for bad in ("text", [{"answer": "no question"}], [{"question": "Q", "answer": 5}], [{"question": "Q"}] * 101):
+        with pytest.raises(HTTPException):
+            web.patch_job(jid, {"screening": bad})

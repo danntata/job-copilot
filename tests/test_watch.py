@@ -1,6 +1,7 @@
 """Pasting companies into the watchlist, finding their boards and checking them. No network."""
 
 import json
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -11,7 +12,7 @@ from test_queue import con  # noqa: F401  (fixture)
 POSTINGS = {"jobs": [
     {"title": "Senior Security Engineer", "location": "Remote - EMEA", "isRemote": True,
      "jobUrl": "https://jobs.ashbyhq.com/acme/1", "applyUrl": "https://jobs.ashbyhq.com/acme/1/application",
-     "descriptionPlain": "Full text of the security role. " * 20, "publishedAt": "2026-12-01T00:00:00Z"},
+     "descriptionPlain": "Full text of the security role. " * 20, "publishedAt": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()},
     {"title": "Account Executive", "location": "Remote", "isRemote": True, "jobUrl": "u", "descriptionPlain": "Sales."},
     {"title": "GRC Analyst", "location": "Remote, AMER", "isRemote": True, "jobUrl": "u2", "descriptionPlain": "US only."},
     {"title": "SOC Lead", "location": "Doha, Qatar", "isRemote": False, "workplaceType": "OnSite",
@@ -117,6 +118,36 @@ def test_check_keeps_matching_jobs_in_fitting_places(con):  # noqa: F811
     assert (w["last_found"], w["last_error"]) == (2, "") and w["last_checked"]
     again = watch.check(con, client=fake({("api.ashbyhq.com", "acme"): POSTINGS}))
     assert (again["added"], again["merged"]) == (0, 2)
+
+
+def test_check_skips_postings_older_than_the_age_setting(con):  # noqa: F811
+    con.execute("INSERT INTO searches(name, keywords, locations) VALUES ('A', '[\"SOC Lead\"]', '[]')")
+    con.commit()
+    old = json.loads(json.dumps(POSTINGS))
+    old["jobs"][0]["publishedAt"] = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+    watch.add_companies(con, "jobs.ashbyhq.com/acme")
+    r = watch.check(con, client=fake({("api.ashbyhq.com", "acme"): old}))
+    assert r["added"] == 1  # the undated SOC Lead stays; the 3-day-old one is left out
+    assert [j["title"] for j in db.rows(con.execute("SELECT title FROM jobs"))] == ["SOC Lead"]
+    db.set_settings(con, {"max_posting_age_days": 5})
+    assert watch.check(con, client=fake({("api.ashbyhq.com", "acme"): old}))["added"] == 1
+
+
+def test_remote_only_leaves_out_onsite_jobs(con):  # noqa: F811
+    con.execute("INSERT INTO searches(name, keywords, locations) VALUES ('A', '[\"SOC Lead\"]', '[]')")
+    con.commit()
+    db.set_settings(con, {"remote_only": True})
+    watch.add_companies(con, "jobs.ashbyhq.com/acme")
+    watch.check(con, client=fake({("api.ashbyhq.com", "acme"): POSTINGS}))
+    assert [j["title"] for j in db.rows(con.execute("SELECT title FROM jobs"))] == ["Senior Security Engineer"]
+
+
+def test_too_old():
+    cutoff = datetime(2026, 12, 3, tzinfo=timezone.utc)
+    assert watch.too_old("2026-12-01T00:00:00Z", cutoff)
+    assert watch.too_old("2026-12-02", cutoff)
+    assert not watch.too_old("2026-12-04T10:00:00+03:00", cutoff)
+    assert not watch.too_old(None, cutoff) and not watch.too_old("not a date", cutoff)
 
 
 def test_one_failing_board_does_not_stop_the_others(con):  # noqa: F811
