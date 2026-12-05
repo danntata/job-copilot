@@ -35,7 +35,25 @@ worldwide. Sources and what works:
 | GulfTalent | Apify `blackfalcondata/gulftalent-scraper` | Ignores `query`; use `startUrls` of its IT category page for the country. |
 | Bayt | Apify `shahidirfan/Bayt-Jobs-Scraper` | `keyword` + `location` slug (qatar, uae…). `fatihtahta/bayt-jobs-scraper` needs paid proxies. |
 | Workable / SmartRecruiters / company ATS | Firecrawl (Alexandria providers) | Good for remote roles and direct apply forms. |
-| Watchlist | Firecrawl on `careers_url`; find the URL first if blank, then `update_watchlist` | |
+| Watchlist | See **Watchlist** below | Most boards are read by the app itself. |
+
+**Watchlist.** Start the search step with `check_watchlist_boards()`. The app reads every confirmed
+board on Ashby, Greenhouse, Lever, Workable and SmartRecruiters and adds the matching jobs, so don't
+search those boards yourself. It returns `needs_run`: the employers left for you. For each one:
+
+1. If `careers_url` is blank, find the employer's careers page (Firecrawl search).
+2. Work out which system it runs on. If it is one of the five, call
+   `update_watchlist(id, ats=..., ats_slug=..., status='confirmed', careers_url=board address)` and
+   move on: the app reads it from the next check (call `check_watchlist_boards([id])` to read it now).
+3. Otherwise read it with API Anything (the `api-anything` tools, if connected): call the page's
+   operation if one is known, or `learn` it once, then call it. If API Anything isn't connected or
+   can't read it, use Firecrawl with `maxAge: 0`. Keep security, risk, GRC, audit, compliance, privacy,
+   cloud and infrastructure titles, as for every search.
+4. Add jobs with `add_jobs(..., source='watchlist')`, then
+   `update_watchlist(id, ats=..., notes='<one line on how to read it>', mark_checked=True)`.
+
+Don't sign in, create accounts or get around a CAPTCHA on a careers site; say so in `notes` and move on.
+Never use API Anything's LinkedIn operations.
 
 **Boards the owner added** are in `boards` (only enabled ones). Search a board for each search whose
 `sources` includes its `key`:

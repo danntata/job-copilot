@@ -457,15 +457,14 @@ async function viewSearches() {
       <button class="primary">Add job board</button>
     </form>
     <h2>Employer watchlist</h2>
-    <p class="sub">Career pages checked directly on each run. Claude finds the page for any employer without a link.</p>
-    <div class="card"><table><thead><tr><th>On</th><th>Employer</th><th class="hide-sm">Sector</th><th>Careers page</th><th></th></tr></thead>
-    <tbody>${watch.map((w) => `<tr data-id="${w.id}">
-      <td><input type="checkbox" data-f="enabled" ${w.enabled ? "checked" : ""} aria-label="Enabled"></td>
-      <td><input type="text" data-f="company" value="${esc(w.company)}"></td>
-      <td class="hide-sm"><input type="text" data-f="sector" value="${esc(w.sector)}" style="width:100%"></td>
-      <td><input type="url" data-f="careers_url" value="${esc(w.careers_url)}" placeholder="Found on the next run" style="width:100%"></td>
-      <td><button class="small danger" data-del>Remove</button></td></tr>`).join("")}</tbody></table>
-      <div class="pad"><button id="w-new">Add an employer</button></div></div>`;
+    <p class="sub">Paste companies from anywhere: a reel, an article, a post. Boards on Ashby, Greenhouse, Lever, Workable and SmartRecruiters are read by the app straight away; Claude reads every other careers page on the next run.</p>
+    <form class="card pad" id="w-paste">
+      <div class="field"><label for="wp">Add companies</label>
+        <textarea id="wp" name="text" rows="4" placeholder="One per line: a name (Supabase) or an address (jobs.ashbyhq.com/supabase, careers.example.com)"></textarea>
+        <span class="hint">Up to 200 lines. Companies already on the list are skipped.</span></div>
+      <div class="row"><button class="primary">Add companies</button><button type="button" id="w-check">Check boards now</button><span id="w-state" class="small faint"></span></div>
+    </form>
+    <div id="watch" style="margin-top:12px">${watchTable(watch)}</div>`;
   searches.forEach((s) => bindSearch($(`.search[data-id="${s.id}"]`), s));
   $("#s-new").onclick = async () => {
     await api("/searches", { method: "POST", body: { name: "New search", keywords: [], sources: ["linkedin", "indeed", ...BOARDS.map((b) => b.key)],
@@ -482,19 +481,78 @@ async function viewSearches() {
       toast("Board added to every search"); viewSearches();
     } catch { btn.disabled = false; }     // api() has already shown why
   };
-  $$("tr[data-id]").forEach((tr) => {
+  bindWatch();
+  $("#w-paste").onsubmit = async (e) => {
+    e.preventDefault();
+    const text = $("#wp").value.trim(); if (!text) return;
+    const btn = $("button", e.target); btn.disabled = true;
+    try {
+      const r = await api("/watchlist/bulk", { method: "POST", body: { text } });
+      $("#wp").value = "";
+      toast(`Added ${r.added.length}` + (r.existing.length ? `, ${r.existing.length} already on the list` : ""));
+      refreshWatch();
+    } catch {} finally { btn.disabled = false; }
+  };
+  $("#w-check").onclick = async () => {
+    try { await api("/watchlist/check", { method: "POST", body: {} }); toast("Checking boards…"); refreshWatch(); } catch {}
+  };
+}
+
+const httpUrl = (u) => /^https?:\/\//i.test(u || "") ? u : "";
+
+function watchStatus(w) {
+  const err = w.last_error ? `<div class="small" style="color:var(--bad)">${esc(w.last_error)}</div>` : "";
+  const when = w.last_checked ? ` · checked ${ago(w.last_checked)}` : "";
+  if (w.status === "new") return `<span class="tag unclear">Looking for its board…</span>`;
+  if (w.status === "found") {
+    const c = w.candidate || {};
+    return `<span class="tag unclear">Found, please confirm</span>
+      <div class="small">${esc(c.system || "")} board with ${esc(c.jobs ?? "")} jobs${httpUrl(c.url) ? `: <a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">open ↗</a>` : ""}</div>
+      <div class="small faint">${(c.titles || []).map(esc).join(" · ")}</div>
+      <div class="row" style="margin-top:6px"><button class="small primary" data-confirm>Confirm</button><button class="small" data-reject>Not this one</button></div>`;
+  }
+  if (w.status === "confirmed") return `<span class="tag apply">Read by the app</span>
+      <div class="small faint">${w.last_checked ? `${w.last_found ?? 0} matching jobs${when}` : "Not checked yet"}</div>${err}`;
+  if (w.status === "error") return `<span class="tag skip">Error</span>${err}`;
+  return `<span class="tag">Read on the next run</span><div class="small faint">${esc(w.ats || "")}${when}</div>${err}`;
+}
+
+function watchTable(watch) {
+  if (!watch.length) return `<div class="card empty"><b>No employers yet</b>Paste a list above.</div>`;
+  return `<div class="card"><table><thead><tr><th>On</th><th>Employer</th><th>Careers page</th><th>Status</th><th></th></tr></thead>
+    <tbody>${watch.map((w) => `<tr data-id="${w.id}">
+      <td><input type="checkbox" data-f="enabled" ${w.enabled ? "checked" : ""} aria-label="Enabled"></td>
+      <td><input type="text" data-f="company" value="${esc(w.company)}"></td>
+      <td><div class="row"><input type="url" data-f="careers_url" value="${esc(w.careers_url)}" placeholder="Found on the next run" style="flex:1;min-width:180px">${httpUrl(w.careers_url) ? `<a class="btn small" href="${esc(w.careers_url)}" target="_blank" rel="noopener noreferrer">↗</a>` : ""}</div></td>
+      <td style="min-width:220px">${watchStatus(w)}</td>
+      <td><div class="row">${w.status === "confirmed" ? `<button class="small" data-check>Check now</button>` : ""}<button class="small danger" data-del>Remove</button></div></td></tr>`).join("")}</tbody></table></div>`;
+}
+
+function bindWatch() {
+  $$("#watch tr[data-id]").forEach((tr) => {
     const id = tr.dataset.id;
     $$("[data-f]", tr).forEach((inp) => inp.onchange = async () => {
       const v = inp.type === "checkbox" ? (inp.checked ? 1 : 0) : inp.value.trim();
       await api(`/watchlist/${id}`, { method: "PUT", body: { [inp.dataset.f]: v } }); toast("Saved");
     });
-    $("[data-del]", tr).onclick = async () => { if (confirm("Remove this employer?")) { await api(`/watchlist/${id}`, { method: "DELETE" }); viewSearches(); } };
+    const on = (sel, fn) => { const b = $(sel, tr); if (b) b.onclick = fn; };
+    on("[data-del]", async () => { if (confirm("Remove this employer?")) { await api(`/watchlist/${id}`, { method: "DELETE" }); refreshWatch(); } });
+    on("[data-confirm]", async () => { await api(`/watchlist/${id}/confirm`, { method: "POST" }); toast("Confirmed; checking its jobs…"); refreshWatch(); });
+    on("[data-reject]", async () => { await api(`/watchlist/${id}/reject`, { method: "POST" }); refreshWatch(); });
+    on("[data-check]", async () => { try { await api("/watchlist/check", { method: "POST", body: { ids: [+id] } }); toast("Checking…"); refreshWatch(); } catch {} });
   });
-  $("#w-new").onclick = async () => {
-    const c = prompt("Employer name:"); if (!c) return;
-    await api("/watchlist", { method: "POST", body: { company: c, sector: "", notes: "Added by you" } });
-    viewSearches();
-  };
+}
+
+let watchTimer = null;
+async function refreshWatch() {
+  clearTimeout(watchTimer);
+  if (!$("#watch")) return;
+  const [watch, state] = await Promise.all([api("/watchlist"), api("/watchlist/state")]);
+  if (!$("#watch")) return;
+  const editing = document.activeElement && $("#watch").contains(document.activeElement);
+  if (!editing) { $("#watch").innerHTML = watchTable(watch); bindWatch(); }
+  $("#w-state").textContent = state.checking ? "Checking boards…" : "";
+  if (state.checking || editing || watch.some((w) => w.status === "new")) watchTimer = setTimeout(refreshWatch, 3000);
 }
 
 function boardCard(b) {

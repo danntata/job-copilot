@@ -80,6 +80,15 @@ Press Enter to use `Documents/Job-Copilot-Data`, or type another folder **inside
 1. Create free accounts at <https://apify.com> and <https://firecrawl.dev>.
 2. In the Claude app, open **Settings → Connectors**, find **Apify** and choose **Connect**, then do the same for **Firecrawl**.
    Sign in when asked. Claude Code picks these up automatically.
+3. Optional: [API Anything](https://github.com/goodnight000/api-anything) lets Claude read company careers
+   sites that aren't on a common job system (Oracle, SuccessFactors, Workday, a company's own site) faster and
+   with fewer tokens. It needs Node.js 22.13 or newer. Add it pinned to one version, with the shared catalog off:
+
+   ```
+   claude mcp add --scope user api-anything -e API_ANYTHING_LOCAL_ONLY=1 -- npx -y api-anything@0.6.1 mcp
+   ```
+
+   Change the version only after reading what changed. Job Copilot works without it.
 
 ### Step 6: Start Job Copilot
 
@@ -203,6 +212,10 @@ powershell -ExecutionPolicy Bypass -File .\jc.ps1 something
    full run. To collect several first, untick *Tailor as soon as I queue a job* in Settings, then press **Tailor queue**.
    Tailored CVs are copies of your master Word file, saved as PDF and Word.
    To search a site that isn't built in, add it in **Searches → Job boards**.
+   To follow particular companies, paste them into **Searches → Employer watchlist**, one per line (a
+   name or a web address). Companies on Ashby, Greenhouse, Lever, Workable or SmartRecruiters are read
+   by the app straight away; for a name it finds the board and asks you to confirm it. Every other
+   careers page is read by Claude on the next run.
 4. Open **Review**. For each application, read the tailored CV, cover letter and answers, then
    **Approve for prefill**, or write **Notes to Claude** and **Re-tailor**.
 5. To fill in the forms, open the Claude app with the **Claude in Chrome** extension and say:
