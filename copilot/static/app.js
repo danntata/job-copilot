@@ -494,7 +494,7 @@ async function viewSearches() {
     } catch {} finally { btn.disabled = false; }
   };
   $("#w-check").onclick = async () => {
-    try { await api("/watchlist/check", { method: "POST", body: {} }); toast("Checking boards…"); refreshWatch(); } catch {}
+    try { await api("/watchlist/check", { method: "POST", body: {} }); toast("Checking boards…"); refreshWatch(2); } catch {}
   };
 }
 
@@ -537,22 +537,24 @@ function bindWatch() {
     });
     const on = (sel, fn) => { const b = $(sel, tr); if (b) b.onclick = fn; };
     on("[data-del]", async () => { if (confirm("Remove this employer?")) { await api(`/watchlist/${id}`, { method: "DELETE" }); refreshWatch(); } });
-    on("[data-confirm]", async () => { await api(`/watchlist/${id}/confirm`, { method: "POST" }); toast("Confirmed; checking its jobs…"); refreshWatch(); });
+    on("[data-confirm]", async () => { await api(`/watchlist/${id}/confirm`, { method: "POST" }); toast("Confirmed; checking its jobs…"); refreshWatch(2); });
     on("[data-reject]", async () => { await api(`/watchlist/${id}/reject`, { method: "POST" }); refreshWatch(); });
-    on("[data-check]", async () => { try { await api("/watchlist/check", { method: "POST", body: { ids: [+id] } }); toast("Checking…"); refreshWatch(); } catch {} });
+    on("[data-check]", async () => { try { await api("/watchlist/check", { method: "POST", body: { ids: [+id] } }); toast("Checking…"); refreshWatch(2); } catch {} });
   });
 }
 
 let watchTimer = null;
-async function refreshWatch() {
+async function refreshWatch(more = 0) {
   clearTimeout(watchTimer);
   if (!$("#watch")) return;
   const [watch, state] = await Promise.all([api("/watchlist"), api("/watchlist/state")]);
   if (!$("#watch")) return;
-  const editing = document.activeElement && $("#watch").contains(document.activeElement);
+  const el = document.activeElement;
+  const editing = el && $("#watch").contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
   if (!editing) { $("#watch").innerHTML = watchTable(watch); bindWatch(); }
   $("#w-state").textContent = state.checking ? "Checking boards…" : "";
-  if (state.checking || editing || watch.some((w) => w.status === "new")) watchTimer = setTimeout(refreshWatch, 3000);
+  if (state.checking || editing || more > 0 || watch.some((w) => w.status === "new"))
+    watchTimer = setTimeout(() => refreshWatch(Math.max(0, more - 1)), 3000);
 }
 
 function boardCard(b) {
