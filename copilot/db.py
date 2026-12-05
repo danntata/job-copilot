@@ -171,6 +171,11 @@ MIGRATIONS = {
         "tailor_notes": "TEXT NOT NULL DEFAULT ''",
         "location_priority": "INTEGER",
         "ats": "TEXT NOT NULL DEFAULT '{}'",     # keyword match of the tailored CV
+        "form": "TEXT",                           # the employer's application form (see forms.py)
+        "approved_hash": "TEXT NOT NULL DEFAULT ''",
+        "submit_status": "TEXT NOT NULL DEFAULT ''",   # queued | submitting | needs_you | submitted | failed
+        "submit_note": "TEXT NOT NULL DEFAULT ''",
+        "submitted_at": "TEXT",
     },
     "runs": {"step": "TEXT NOT NULL DEFAULT ''"},
     "watchlist": {
@@ -244,7 +249,7 @@ def connect() -> sqlite3.Connection:
 
 
 JSON_FIELDS = {"scopes", "keywords", "sources", "score_breakdown", "screening", "stats", "ats",
-               "locations", "title_groups", "candidate"}
+               "locations", "title_groups", "candidate", "form"}
 
 
 def row(r: sqlite3.Row | None) -> dict | None:
@@ -413,7 +418,7 @@ JOB_EDITABLE = {
     "folder", "cv_file", "cover_file", "cover_letter", "screening", "outreach",
     "prefill_status", "tailored_at", "applied_at", "override", "description", "salary_text",
     "salary_qar_month", "work_mode", "location", "country", "scope", "tailor_notes",
-    "location_priority", "ats",
+    "location_priority", "ats", "form", "approved_hash", "submit_status", "submit_note", "submitted_at",
 }
 
 

@@ -18,7 +18,7 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 
 from . import ats as ats_mod
-from . import cv, db, watch
+from . import cv, db, review, watch
 
 INSTRUCTIONS = """Job Copilot stores the job search; you do the thinking. The full run playbook is
 RUN.md in the job-copilot repository (get_run_context returns it as 'playbook'). Summary:
@@ -449,6 +449,26 @@ def save_tailoring(job_id: int, cv_file: str, cover_letter: str = "", cover_file
     if notes:
         fields["notes"] = (j["notes"] + "\n" + notes).strip()
     return db.update_job(con, job_id, fields, event="tailored")
+
+
+@mcp.tool()
+def get_application_form(job_id: int) -> dict:
+    """Read the employer's application form for a tailored job (Greenhouse, Ashby, Lever) and
+    pre-fill what the app can: the CV and cover letter, answer-bank matches and demographic
+    defaults. Returns the fields and to_fill: the ones for you to answer with
+    save_application_form. action 'prepare' or 'browser' means there is no form to fill now."""
+    return review.fetch_form(_con(), job_id)
+
+
+@mcp.tool()
+def save_application_form(job_id: int, answers: list[dict[str, Any]]) -> dict:
+    """Answer questions on a job's application form: [{key, answer, source, check}].
+    source: 'profile' (name, email, phone, links from the CV header), 'bank' (an approved
+    answer-bank entry), 'cv' (stated in the CV) or 'drafted' (your own wording). Drafted answers
+    are marked 'check this' for the owner. Choice answers must be one of the field's options;
+    multiselect answers are lists. Consent questions are the owner's: don't answer them.
+    Facts must be true: if the CV and answer bank don't say, draft and leave it for the owner."""
+    return review.fill(_con(), job_id, answers)
 
 
 @mcp.tool()

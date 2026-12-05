@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import backup as bk
-from . import db, watch
+from . import db, review, watch
 
 RM_DATA = Path(os.environ.get("JC_RM_DATA", "/rm-data"))
 HOST_DATA_DIR = os.environ.get("JC_HOST_DATA_DIR", str(db.DATA_ROOT))
@@ -478,8 +478,25 @@ def patch_job(job_id: int, fields: dict = Body(...)):
     allowed = {"status", "notes", "follow_up_date", "eligibility", "skip_reason", "override",
                "cover_letter", "outreach", "screening", "apply_url", "tailor_notes"}
     fields = {k: v for k, v in fields.items() if k in allowed}
+    c = con()
     try:
-        return db.update_job(con(), job_id, fields)
+        if fields.get("status") == "ready":
+            review.approve(c, job_id)
+            fields.pop("status")
+            if not fields:
+                return db.get_job(c, job_id)
+        elif "status" in fields:
+            fields["approved_hash"] = ""
+        return db.update_job(c, job_id, fields)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/jobs/{job_id}/form")
+def job_form_answer(job_id: int, body: dict = Body(...)):
+    """The owner's answer to one question on the application form."""
+    try:
+        return review.owner_answer(con(), job_id, str(body.get("key") or ""), body.get("answer"))
     except ValueError as e:
         raise HTTPException(400, str(e))
 

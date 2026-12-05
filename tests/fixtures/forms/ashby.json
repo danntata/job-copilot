@@ -1,0 +1,226 @@
+{
+ "data": {
+  "jobPosting": {
+   "id": "13478d3f-0093-458f-9f84-af71e66db03f",
+   "title": "GRC Analyst ",
+   "applicationForm": {
+    "sections": [
+     {
+      "title": "Admin",
+      "fieldEntries": [
+       {
+        "id": "7f1e0fa0-c044-4eca-8694-7464bd890d80__systemfield_name",
+        "field": {
+         "id": "15ec4dfe-9c10-445e-92d8-3b1c1927cec7",
+         "path": "_systemfield_name",
+         "humanReadablePath": "Name",
+         "title": "Name",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": true
+       },
+       {
+        "id": "7f1e0fa0-c044-4eca-8694-7464bd890d80__systemfield_email",
+        "field": {
+         "id": "1cb98a3e-903e-4b88-bb9c-6755b4cf3c5a",
+         "path": "_systemfield_email",
+         "humanReadablePath": "Email",
+         "title": "Email",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Email",
+         "__autoSerializationID": "EmailField"
+        },
+        "isRequired": true
+       },
+       {
+        "id": "7f1e0fa0-c044-4eca-8694-7464bd890d80__systemfield_resume",
+        "field": {
+         "id": "8769f442-17be-4a44-912a-02df88675df7",
+         "path": "_systemfield_resume",
+         "humanReadablePath": "Resume",
+         "title": "Resume",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "File",
+         "__autoSerializationID": "FileField"
+        },
+        "isRequired": true
+       },
+       {
+        "id": "7f1e0fa0-c044-4eca-8694-7464bd890d80_5c60106e-bfac-4204-8e04-f490aceae780",
+        "field": {
+         "id": "fd33d470-feb3-4f9b-84ab-542025a0e314",
+         "path": "5c60106e-bfac-4204-8e04-f490aceae780",
+         "humanReadablePath": "",
+         "title": "Passport Country",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": true
+       },
+       {
+        "id": "7f1e0fa0-c044-4eca-8694-7464bd890d80_15c66e51-3f59-4684-997e-86fd80103c7a",
+        "field": {
+         "id": "2d4aa019-1462-4e78-b8ab-eee7402c4f5d",
+         "path": "15c66e51-3f59-4684-997e-86fd80103c7a",
+         "humanReadablePath": "",
+         "title": "Country of Residence",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": true
+       },
+       {
+        "id": "7f1e0fa0-c044-4eca-8694-7464bd890d80_27cb2e41-18c5-45f9-a60e-bfe732273692",
+        "field": {
+         "id": "9ba19fb3-b15d-4c99-a3ce-620ea806fc71",
+         "path": "27cb2e41-18c5-45f9-a60e-bfe732273692",
+         "humanReadablePath": "",
+         "title": "Are you over the age of 18?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Boolean",
+         "__autoSerializationID": "BooleanField"
+        },
+        "isRequired": true
+       }
+      ]
+     },
+     {
+      "title": "About you ",
+      "fieldEntries": [
+       {
+        "id": "7f1e0fa0-c044-4eca-8694-7464bd890d80_238da55a-7c7e-4f7a-9cae-53fb3ac9badb",
+        "field": {
+         "id": "ee8b2ef5-6917-49d5-8bc3-5684b9e071b8",
+         "path": "238da55a-7c7e-4f7a-9cae-53fb3ac9badb",
+         "humanReadablePath": "",
+         "title": "Twitter / X profile",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": false
+       },
+       {
+        "id": "7f1e0fa0-c044-4eca-8694-7464bd890d80_f4337c35-1043-450b-b4f0-1eb10defc88f",
+        "field": {
+         "id": "0f39ce6b-765e-4365-be5d-8ca0ee53f307",
+         "path": "f4337c35-1043-450b-b4f0-1eb10defc88f",
+         "humanReadablePath": "",
+         "title": "Github Profile",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": true
+       },
+       {
+        "id": "7f1e0fa0-c044-4eca-8694-7464bd890d80_d9415c3c-22be-43c9-9616-c64bd942004f",
+        "field": {
+         "id": "40855da7-204f-4ed9-9c05-441b020369a6",
+         "path": "d9415c3c-22be-43c9-9616-c64bd942004f",
+         "humanReadablePath": "",
+         "title": "Linkedin",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": true
+       },
+       {
+        "id": "7f1e0fa0-c044-4eca-8694-7464bd890d80_33653c13-8823-4187-a806-079124784eeb",
+        "field": {
+         "id": "c21d78e3-33a2-479d-b2c0-98ed4ec1e2bf",
+         "path": "33653c13-8823-4187-a806-079124784eeb",
+         "humanReadablePath": "",
+         "title": "Tell us about your experience working in an async and/or remote environment. What practices or approaches have worked well for you? What challenges have you faced?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "LongText",
+         "__autoSerializationID": "LongTextField"
+        },
+        "isRequired": true
+       },
+       {
+        "id": "7f1e0fa0-c044-4eca-8694-7464bd890d80_c3c51ba4-c1aa-4708-9755-053793af43ed",
+        "field": {
+         "id": "f214849f-5b0d-4301-a904-509bfa51ca5b",
+         "path": "c3c51ba4-c1aa-4708-9755-053793af43ed",
+         "humanReadablePath": "",
+         "title": "Have you made any open source contributions in the past that you'd like to share with us?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "LongText",
+         "__autoSerializationID": "LongTextField"
+        },
+        "isRequired": false
+       },
+       {
+        "id": "7f1e0fa0-c044-4eca-8694-7464bd890d80_a6c582e1-3e7c-4bfb-b9f7-f070c7ba1479",
+        "field": {
+         "id": "25e5d457-629a-4510-a842-b781d9bde33a",
+         "path": "a6c582e1-3e7c-4bfb-b9f7-f070c7ba1479",
+         "humanReadablePath": "",
+         "title": "Where  did you hear about this vacancy?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": false
+       }
+      ]
+     }
+    ]
+   }
+  }
+ }
+}

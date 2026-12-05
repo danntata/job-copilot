@@ -1,0 +1,320 @@
+{
+ "id": 4254142003,
+ "title": "Blockchain Security Researcher ",
+ "absolute_url": "https://openzeppelin.com/careers/opening/?gh_jid=4254142003",
+ "questions": [
+  {
+   "description": null,
+   "label": "First Name",
+   "required": true,
+   "fields": [
+    {
+     "name": "first_name",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Last Name",
+   "required": true,
+   "fields": [
+    {
+     "name": "last_name",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Email",
+   "required": true,
+   "fields": [
+    {
+     "name": "email",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Phone",
+   "required": true,
+   "fields": [
+    {
+     "name": "phone",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Resume/CV",
+   "required": true,
+   "fields": [
+    {
+     "name": "resume",
+     "type": "input_file",
+     "values": []
+    },
+    {
+     "name": "resume_text",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Cover Letter",
+   "required": false,
+   "fields": [
+    {
+     "name": "cover_letter",
+     "type": "input_file",
+     "values": []
+    },
+    {
+     "name": "cover_letter_text",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Audit Portfolio Link (N/A if you don't have one)",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_7735669003",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Github link",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_18801529003",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Our mission is to accelerate the world’s transition to an open and secure financial system. Could you please tell me how you identify with that mission?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_7735670003",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "How would you describe your knowledge of smart contract security?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_13262541003",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "What's the most interesting smart contract vulnerability you've discovered or encountered in your work?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_7735671003",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "How do you use AI in your personal and professional life? ",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_21785205003",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "What is your country of residency?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_31871262003",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Do you have the right to work in your country of residency?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_31871263003",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Do you require visa sponsorship from OpenZeppelin, now or in the future?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_7735673003",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "How did you hear about us?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_10135634003",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Linkedin",
+       "value": 32965937003
+      },
+      {
+       "label": "Hiring Banner on Site",
+       "value": 32965963003
+      },
+      {
+       "label": "Twitter",
+       "value": 32965939003
+      },
+      {
+       "label": "RT/QT - Contracts",
+       "value": 32965940003
+      },
+      {
+       "label": "OpenZeppelin Forum",
+       "value": 32965941003
+      },
+      {
+       "label": "Ethernaut",
+       "value": 76914653003
+      },
+      {
+       "label": "Know someone from the organization",
+       "value": 32965942003
+      },
+      {
+       "label": "Hackathon",
+       "value": 32965943003
+      },
+      {
+       "label": "Community Call",
+       "value": 32965944003
+      },
+      {
+       "label": "Bootcamps",
+       "value": 32965945003
+      },
+      {
+       "label": "Webinar",
+       "value": 32965946003
+      },
+      {
+       "label": "In person Event",
+       "value": 32965964003
+      },
+      {
+       "label": "Other",
+       "value": 32965965003
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "location_questions": [
+  {
+   "description": null,
+   "label": "Longitude",
+   "required": true,
+   "fields": [
+    {
+     "name": "longitude",
+     "type": "input_hidden",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Latitude",
+   "required": true,
+   "fields": [
+    {
+     "name": "latitude",
+     "type": "input_hidden",
+     "values": []
+    }
+   ]
+  },
+  {
+   "description": null,
+   "label": "Location",
+   "required": true,
+   "fields": [
+    {
+     "name": "location",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  }
+ ],
+ "demographic_questions": null,
+ "compliance": null
+}
