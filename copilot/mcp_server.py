@@ -17,7 +17,8 @@ from typing import Any
 import httpx
 from mcp.server.fastmcp import FastMCP
 
-from . import cv, db
+from . import ats as ats_mod
+from . import cv, db, watch
 
 INSTRUCTIONS = """Job Copilot stores the job search; you do the thinking. The full run playbook is
 RUN.md in the job-copilot repository (get_run_context returns it as 'playbook'). Summary:
@@ -525,10 +526,20 @@ def set_master_resume_id(master_id: int, rm_resume_id: str) -> dict:
 
 @mcp.tool()
 def update_watchlist(watch_id: int, careers_url: str | None = None, ats: str | None = None,
-                     notes: str | None = None, mark_checked: bool = False) -> dict:
-    """Record a watchlist employer's careers page and ATS (greenhouse, lever, workday, ...)."""
+                     notes: str | None = None, mark_checked: bool = False, ats_slug: str | None = None,
+                     status: str | None = None) -> dict:
+    """Record what you learned about a watchlist employer: careers_url, ats (ashby, greenhouse,
+    lever, workable, smartrecruiters, oracle, successfactors, workday, avature, ...), notes (one
+    line on how to read it), mark_checked. If the board turns out to be on one of the five public
+    systems, set ats, ats_slug (the board name in its address) and status='confirmed': the app then
+    checks it itself on every run. status: new | found | confirmed | needs_run | error."""
     con = _con()
-    vals = {k: v for k, v in {"careers_url": careers_url, "ats": ats, "notes": notes}.items() if v is not None}
+    if ats_slug is not None and ats_slug and not ats_mod.valid_slug(ats_slug):
+        raise ValueError("ats_slug must be the board name from the address, e.g. 'supabase'")
+    if status is not None and status not in db.WATCH_STATUSES:
+        raise ValueError(f"status must be one of {db.WATCH_STATUSES}")
+    vals = {k: v for k, v in {"careers_url": careers_url, "ats": ats, "notes": notes, "ats_slug": ats_slug,
+                              "status": status}.items() if v is not None}
     if mark_checked:
         vals["last_checked"] = db.now()
     if vals:
@@ -536,6 +547,34 @@ def update_watchlist(watch_id: int, careers_url: str | None = None, ats: str | N
                     (*vals.values(), watch_id))
         con.commit()
     return db.row(con.execute("SELECT * FROM watchlist WHERE id=?", (watch_id,)).fetchone())
+
+
+@mcp.tool()
+def add_watchlist_companies(lines: list[str]) -> dict:
+    """Add companies to the watchlist, one per line: a name ('Supabase') or a web address
+    (jobs.ashbyhq.com/supabase, careers.example.com). Ones already on the list are skipped.
+    Known board addresses are confirmed at once; names are looked up on the next
+    check_watchlist_boards call or by the dashboard."""
+    con = _con()
+    r = watch.add_companies(con, lines)
+    new = [i for i in r["added"] if watch._row(con, i)["status"] == "new"]
+    for wid in new:
+        watch.find_board(con, wid)
+    r["rows"] = [watch._row(con, i) for i in r["added"]]
+    return r
+
+
+@mcp.tool()
+def check_watchlist_boards(watch_ids: list[int] | None = None) -> dict:
+    """Read every confirmed watchlist board on Ashby, Greenhouse, Lever, Workable and
+    SmartRecruiters and add the matching jobs (title matches a search keyword or a security term;
+    in Qatar, or remote and open to the Gulf or EMEA). Call it first in every run: these boards
+    then need no searching. Returns counts and the rows still marked needs_run for you to read."""
+    con = _con()
+    r = watch.check(con, watch_ids)
+    r["needs_run"] = db.rows(con.execute(
+        "SELECT id, company, careers_url, ats, notes FROM watchlist WHERE enabled=1 AND status IN ('needs_run','error','new','found') ORDER BY id"))
+    return r
 
 
 @mcp.tool()

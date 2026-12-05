@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import backup as bk
-from . import db
+from . import db, watch
 
 RM_DATA = Path(os.environ.get("JC_RM_DATA", "/rm-data"))
 HOST_DATA_DIR = os.environ.get("JC_HOST_DATA_DIR", str(db.DATA_ROOT))
@@ -247,6 +247,60 @@ def _crud(table: str, fields: set[str], json_fields: set[str] = frozenset()):
 _crud("searches", {"name", "title_group", "scopes", "keywords", "sources", "priority", "enabled", "notes", "locations"},
       {"scopes", "keywords", "sources", "locations"})
 _crud("watchlist", {"company", "sector", "careers_url", "ats", "enabled", "notes"})
+
+
+@app.post("/api/watchlist/bulk")
+def watchlist_bulk(body: dict = Body(...)):
+    """Paste companies, one per line. Names are looked up on the job systems in the background;
+    board addresses are checked straight away."""
+    c = con()
+    try:
+        r = watch.add_companies(c, str(body.get("text") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if r["added"]:
+        marks = ",".join("?" * len(r["added"]))
+        st = dict(c.execute(f"SELECT id, status FROM watchlist WHERE id IN ({marks})", r["added"]).fetchall())
+        to_find = [i for i in r["added"] if st[i] == "new"]
+        to_check = [i for i in r["added"] if st[i] == "confirmed"]
+        if to_find:
+            watch.start_in_background(watch.find_boards, to_find)
+        if to_check:
+            watch.start_in_background(watch.check_rows, to_check)
+    return r
+
+
+@app.post("/api/watchlist/{item_id}/confirm")
+def watchlist_confirm(item_id: int):
+    try:
+        w = watch.confirm(con(), item_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    watch.start_in_background(watch.check_rows, [item_id])
+    return w
+
+
+@app.post("/api/watchlist/{item_id}/reject")
+def watchlist_reject(item_id: int):
+    try:
+        return watch.reject(con(), item_id)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/watchlist/check")
+def watchlist_check(body: dict = Body(default={})):
+    """Check confirmed boards now: the ones in ids, or all of them."""
+    if watch.running(con()):
+        raise HTTPException(409, "A check is already running")
+    ids = [int(i) for i in (body or {}).get("ids") or []]
+    watch.start_in_background(watch.check_rows, ids)
+    return {"started": True}
+
+
+@app.get("/api/watchlist/state")
+def watchlist_state():
+    return {"checking": watch.running(con())}
 
 
 # -------------------------------------------------------------- job boards

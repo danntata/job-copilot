@@ -173,7 +173,16 @@ MIGRATIONS = {
         "ats": "TEXT NOT NULL DEFAULT '{}'",     # keyword match of the tailored CV
     },
     "runs": {"step": "TEXT NOT NULL DEFAULT ''"},
+    "watchlist": {
+        "ats_slug": "TEXT NOT NULL DEFAULT ''",      # board name on a public job system (see ats.py)
+        "ats_region": "TEXT NOT NULL DEFAULT ''",    # 'eu' for Lever's EU host
+        "status": "TEXT NOT NULL DEFAULT ''",        # new | found | confirmed | needs_run | error
+        "candidate": "TEXT",                         # board found from the name, waiting for the owner
+        "last_found": "INTEGER",                     # jobs kept by the last check
+        "last_error": "TEXT NOT NULL DEFAULT ''",
+    },
 }
+WATCH_STATUSES = ["new", "found", "confirmed", "needs_run", "error"]
 
 GULF = ["United Arab Emirates", "Saudi Arabia", "Bahrain", "Kuwait", "Oman"]
 
@@ -235,7 +244,7 @@ def connect() -> sqlite3.Connection:
 
 
 JSON_FIELDS = {"scopes", "keywords", "sources", "score_breakdown", "screening", "stats", "ats",
-               "locations", "title_groups"}
+               "locations", "title_groups", "candidate"}
 
 
 def row(r: sqlite3.Row | None) -> dict | None:
@@ -511,6 +520,15 @@ def _migrate(con) -> None:
     con.execute("UPDATE jobs SET scope='Gulf · remote' WHERE scope='gulf_remote'")
     con.execute("UPDATE jobs SET scope='Remote' WHERE scope='remote'")
     con.execute("UPDATE masters SET status='waiting_import' WHERE rm_resume_id IS NULL AND status='ready'")
+    # Watchlist rows from before boards were read by the app: a known board address is confirmed.
+    from . import ats
+    for r in con.execute("SELECT id, careers_url FROM watchlist WHERE status=''").fetchall():
+        p = ats.parse_line(r["careers_url"] or "")
+        if p["ats"]:
+            con.execute("UPDATE watchlist SET status='confirmed', ats=?, ats_slug=?, ats_region=? WHERE id=?",
+                        (p["ats"], p["slug"], p["region"], r["id"]))
+        else:
+            con.execute("UPDATE watchlist SET status='needs_run' WHERE id=?", (r["id"],))
 
 
 def init(con=None) -> None:
