@@ -221,43 +221,133 @@ async function viewReview(arg) {
   const jobs = await api("/jobs?status=tailored,ready&sort=score");
   if (!jobs.length) {
     main().innerHTML = `<h1>Review</h1><div class="card empty"><b>Nothing to review</b>
-      Tailored CVs, cover letters and screening answers appear here after a run.</div>`;
+      Tailored CVs, cover letters and application forms appear here after a run.</div>`;
     return;
   }
   const current = +arg || jobs[0].id;
-  main().innerHTML = `<h1>Review</h1>
-    <p class="sub">Check each tailored application, then approve it. Approved jobs are what Claude prefills in Chrome.</p>
+  const approved = jobs.filter((j) => j.status === "ready" && j.submittable && !["submitting", "queued", "submitted"].includes(j.submit_status));
+  main().innerHTML = `<div class="row" style="justify-content:space-between"><h1>Review</h1>
+      <button class="primary" id="submit-all" ${approved.length ? "" : "disabled"}>Submit all approved (${approved.length})</button></div>
+    <p class="sub">Check each application as the employer will see it, correct anything, then approve. Approved applications are submitted only when you press submit.</p>
     <div class="split">
       <div class="card list">${jobs.map((j) => `
         <div class="item ${j.id === current ? "on" : ""}" data-id="${j.id}">
-          <div class="row">${scoreBadge(j.fit_score)} <span class="tag ${j.status === "ready" ? "apply" : "status"}">${j.status === "ready" ? "Approved" : "To review"}</span></div>
+          <div class="row">${scoreBadge(j.fit_score)} ${reviewTag(j)}</div>
           <div class="t-title">${esc(j.title)}</div><div class="t-co">${esc(j.company)} · ${esc(SCOPE_LABEL[j.scope] || j.scope)}</div>
         </div>`).join("")}</div>
       <div id="review-pane"></div>
     </div>`;
   $$(".list .item").forEach((it) => it.onclick = () => { location.hash = `#review/${it.dataset.id}`; });
+  $("#submit-all").onclick = () => submitJobs(approved.map((j) => j.id));
   await renderReview(current);
+}
+
+function reviewTag(j) {
+  const st = { needs_you: ["skip", "Needs you"], submitting: ["unclear", "Submitting…"], queued: ["unclear", "Waiting to submit"],
+               failed: ["skip", "Submit failed"], submitted: ["apply", "Submitted"],
+               unconfirmed: ["skip", "Check your email"] }[j.submit_status];
+  if (st) return `<span class="tag ${st[0]}">${st[1]}</span>`;
+  return `<span class="tag ${j.status === "ready" ? "apply" : "status"}">${j.status === "ready" ? "Approved" : "To review"}</span>`;
+}
+
+async function submitJobs(ids) {
+  if (!ids.length) return;
+  if (!confirm(ids.length === 1 ? "Submit this application now?" : `Submit ${ids.length} approved applications now?`)) return;
+  let r;
+  try { r = await api("/submit", { method: "POST", body: { ids } }); } catch { return; }
+  if (r.refused.length) toast(r.refused.map((x) => `Not submitted: ${x.reason}`).join(" · "));
+  if (r.queued.length) {
+    try {
+      const h = await helper("/submit", { ids: r.queued });
+      if (h.error) throw new Error(h.error);
+      toast(r.queued.length === 1 ? "Submitting in the background" : `Submitting ${r.queued.length} in the background`);
+    } catch (e) {
+      await api("/submit/cancel", { method: "POST", body: { ids: r.queued } });
+      toast(e.message && e.message !== "Failed to fetch" ? e.message : "The helper isn't running: start Job Copilot with Start Job Copilot, then try again.");
+    }
+  }
+  viewReview(location.hash.split("/")[1]);
+  pollSubmits();
+}
+
+let submitTimer = null;
+async function pollSubmits() {
+  clearTimeout(submitTimer);
+  const s = await api("/submit/status").catch(() => null);
+  if (!s) return;
+  if (s.busy) submitTimer = setTimeout(pollSubmits, 4000);
+  else if (location.hash.startsWith("#review")) viewReview(location.hash.split("/")[1]);
+}
+
+const SOURCE_LABEL = (src) => !src ? "" : src.startsWith("bank:") ? "from your answer bank" :
+  { you: "your answer", profile: "from your CV", cv: "from your CV", file: "", demographic: "default", drafted: "drafted by Claude", bank: "from your answer bank" }[src] || "";
+
+function formField(f, j) {
+  const id = `f-${btoa(unescape(encodeURIComponent(f.key))).replace(/[^a-z0-9]/gi, "")}`;
+  const req = f.required ? ` <span style="color:var(--bad)">*</span>` : "";
+  const check = f.check && f.answer !== "" ? ` <span class="tag unclear">check this</span>` : "";
+  const src = SOURCE_LABEL(f.source);
+  const label = `<label for="${id}" class="q">${esc(f.label)}${req}${check}</label>${src ? `<span class="small faint"> · ${esc(src)}</span>` : ""}`;
+  const k = `data-key="${esc(f.key)}"`;
+  let input;
+  if (f.type === "file") {
+    const name = f.answer === "cv" ? (j.cv_file || "Tailored CV") : f.answer === "cover_letter" ? (j.cover_file || "Cover letter") : "";
+    input = name ? `<div class="small">📎 ${esc(name)}</div>` : `<div class="small faint">No file attached</div>`;
+  } else if (f.type === "textarea") {
+    input = `<textarea id="${id}" ${k} rows="4">${esc(f.answer)}</textarea>`;
+  } else if (f.type === "select" || f.type === "yesno") {
+    const opts = f.type === "yesno" ? ["Yes", "No"] : f.options;
+    input = `<select id="${id}" ${k}><option value="">Choose…</option>${opts.map((o) =>
+      `<option ${o === f.answer ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+  } else if (f.type === "multiselect") {
+    const picked = Array.isArray(f.answer) ? f.answer : [];
+    input = `<div class="row" ${k} data-multi>${f.options.map((o) =>
+      `<label class="toggle"><input type="checkbox" value="${esc(o)}" ${picked.includes(o) ? "checked" : ""}> ${esc(o)}</label>`).join("")}</div>`;
+  } else if (f.type === "checkbox") {
+    input = `<label class="toggle"><input id="${id}" type="checkbox" ${k} data-check ${f.answer === "Yes" ? "checked" : ""}> Yes</label>`;
+  } else {
+    input = `<input id="${id}" type="${f.type === "date" ? "date" : f.type === "number" ? "number" : "text"}" ${k} value="${esc(f.answer)}" style="width:100%">`;
+  }
+  return `<div class="qa">${label}<div style="margin-top:4px">${input}</div></div>`;
 }
 
 async function renderReview(id) {
   const j = await api(`/jobs/${id}`);
   const pane = $("#review-pane");
+  const form = j.form || null;
+  const fields = (form && form.fields) || [];
+  const problems = j.form_problems || [];
+  const canSubmit = fields.length > 0;
+  const blocked = problems.length ? `title="${esc(problems.join("\n"))}" disabled` : "";
+  const busy = ["queued", "submitting"].includes(j.submit_status);
   const screening = j.screening || [];
+  const scroll = window.scrollY;
   pane.innerHTML = `
     <div class="card pad">
       <div class="row" style="justify-content:space-between">
         <div><h1>${esc(j.title)}</h1><div class="muted">${esc(j.company)} · ${esc(j.location)}</div></div>
         <div class="row">
           ${j.apply_url ? `<a class="btn" href="${esc(j.apply_url)}" target="_blank" rel="noopener">Application page ↗</a>` : ""}
-          ${j.status === "tailored" ? `<button class="primary" data-act="approve">Approve for prefill</button>` : ""}
-          ${j.status === "ready" ? `<button data-act="unapprove">Back to review</button><button class="primary" data-act="applied">I submitted it</button>` : ""}
+          ${j.status === "tailored" ? `<button data-act="approve" ${blocked}>Approve</button>
+            ${canSubmit ? `<button class="primary" data-act="approve-submit" ${blocked}>Approve and submit</button>`
+                        : `<button class="primary" data-act="prepare" ${blocked}>Approve and prepare</button>`}` : ""}
+          ${j.status === "ready" ? `<button data-act="unapprove" ${busy ? "disabled" : ""}>Back to review</button>
+            ${canSubmit ? `<button class="primary" data-act="submit" ${busy ? "disabled" : ""}>Submit</button>`
+                        : `<button class="primary" data-act="prepare">Prepare</button>`}
+            <button data-act="applied">I submitted it</button>` : ""}
           <button class="danger" data-act="reject">Not applying</button>
         </div>
       </div>
+      ${j.submit_status ? `<div class="small" style="margin-top:8px">${reviewTag(j)} ${esc(j.submit_note || "")}</div>` : ""}
+      ${problems.length && j.status === "tailored" ? `<div class="small" style="margin-top:8px;color:var(--warn)">Before approving: ${problems.map(esc).join(" · ")}</div>` : ""}
       ${j.rationale ? `<p class="muted" style="margin-bottom:0">${esc(j.rationale)}</p>` : ""}
       <div class="small faint" style="margin-top:6px">CV used: ${esc(masterLabel(j.master_id))}${j.folder ? ` · Folder: applications/${esc(j.folder)}` : ""}</div>
     </div>
-    <div class="docs" style="margin-top:16px">
+    <div class="docs review-cols" style="margin-top:16px">
+      <div>
+        <h3>Posting</h3>
+        <div class="desc posting">${esc(j.description)}</div>
+      </div>
       <div>
         <h3>Tailored CV</h3>
         ${j.ats && j.ats.after != null ? `<div class="small" style="margin-bottom:8px">
@@ -267,31 +357,46 @@ async function renderReview(id) {
         ${j.cv_file ? `<iframe class="pdf" src="/api/jobs/${id}/file/cv"></iframe>
           <div class="row" style="margin-top:6px"><a class="btn small" href="/api/jobs/${id}/file/cv" target="_blank">Open PDF ↗</a></div>`
           : `<div class="card empty">No CV file yet.</div>`}
-      </div>
-      <div>
+        <h3>Notes to Claude</h3>
+        <textarea rows="3" data-f="tailor_notes" placeholder="What should change? e.g. lead with the SIEM work">${esc(j.tailor_notes)}</textarea>
+        <div class="row" style="margin-top:6px"><button class="small" data-act="retailor">Re-tailor with these notes</button></div>
         <h3>Cover letter</h3>
-        <textarea rows="14" data-f="cover_letter">${esc(j.cover_letter)}</textarea>
+        <textarea rows="12" data-f="cover_letter">${esc(j.cover_letter)}</textarea>
         <div class="row" style="margin-top:6px">
           ${j.cover_file ? `<a class="btn small" href="/api/jobs/${id}/file/cover" target="_blank">Open PDF ↗</a>` : ""}
           <span class="small faint">Edits here update the text Claude uses; ask Claude to re-render the PDF after big changes.</span>
         </div>
-        <h3>Screening answers</h3>
-        ${screening.length ? screening.map((s, i) => `
+        <h3>Application questions</h3>
+        ${fields.length ? `<p class="small faint" style="margin-top:0">The employer's own form${form.captcha ? ", which has a CAPTCHA: you'll be asked to finish it" : ""}. Changes save as you go and are remembered for next time (consent ticks aren't).</p>
+          <div class="appform">${fields.map((f) => formField(f, j)).join("")}</div>`
+          : form && form.needs_browser ? `<p class="muted small">This ${esc(form.system)} form is read when you press Prepare.</p>`
+          : screening.length ? screening.map((s, i) => `
           <div class="qa"><div class="q">${esc(s.question)} ${s.needs_review ? `<span class="tag unclear">check this</span>` : ""}</div>
           <div class="a"><span>${esc(s.answer)}</span><button class="small" data-copy="${i}">Copy</button></div></div>`).join("")
-          : `<p class="muted small">The form's questions are captured when Claude prefills it. Common ones come from the answer bank.</p>`}
-        <h3>Notes to Claude</h3>
-        <textarea rows="3" data-f="tailor_notes" placeholder="What should change? e.g. lead with the SIEM work">${esc(j.tailor_notes)}</textarea>
-        <div class="row" style="margin-top:6px"><button class="small" data-act="retailor">Re-tailor with these notes</button></div>
+          : `<p class="muted small">This site's form isn't read by the app. Prepare opens it filled in as far as possible for you to finish.</p>`}
         <h3>Message to the hiring manager</h3>
         <textarea rows="6" data-f="outreach" placeholder="Drafted after you apply">${esc(j.outreach)}</textarea>
-        <h3>Posting</h3>
-        <div class="desc">${esc(j.description)}</div>
       </div>
     </div>`;
+  window.scrollTo(0, scroll);
   const set = async (body, msg) => { await api(`/jobs/${id}`, { method: "PATCH", body }); toast(msg); viewReview(id); };
   const on = (a, f) => { const b = $(`[data-act=${a}]`, pane); if (b) b.onclick = f; };
-  on("approve", () => set({ status: "ready" }, "Approved: ready for prefill"));
+  on("approve", () => set({ status: "ready" }, "Approved"));
+  on("approve-submit", async () => {
+    try { await api(`/jobs/${id}`, { method: "PATCH", body: { status: "ready" } }); } catch { return; }
+    submitJobs([id]);
+  });
+  on("submit", () => submitJobs([id]));
+  const prepare = async () => {
+    try {
+      if (j.status !== "ready") await api(`/jobs/${id}`, { method: "PATCH", body: { status: "ready" } });
+      await api(`/jobs/${id}/prepare`, { method: "POST" });
+      const h = await helper("/prepare", { id }).catch(() => ({ error: "The helper isn't running: start Job Copilot with Start Job Copilot." }));
+      toast(h.error || "Opening the form in a browser window…");
+    } catch {}
+    viewReview(id);
+  };
+  on("prepare", prepare);
   on("unapprove", () => set({ status: "tailored" }, "Moved back to review"));
   on("applied", () => {
     const fu = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
@@ -305,9 +410,25 @@ async function renderReview(id) {
   $$("[data-f]", pane).forEach((t) => t.onchange = async () => {
     await api(`/jobs/${id}`, { method: "PATCH", body: { [t.dataset.f]: t.value } }); toast("Saved");
   });
+  const saveAnswer = async (key, answer) => {
+    try { await api(`/jobs/${id}/form`, { method: "POST", body: { key, answer } }); toast("Saved"); } catch {}
+    const listScroll = $(".list") ? $(".list").scrollTop : 0;
+    await viewReview(id);
+    if ($(".list")) $(".list").scrollTop = listScroll;
+  };
+  $$(".appform [data-key]", pane).forEach((el) => {
+    if (el.dataset.multi !== undefined) {
+      $$("input", el).forEach((cb) => cb.onchange = () => saveAnswer(el.dataset.key, $$("input:checked", el).map((x) => x.value)));
+    } else if (el.dataset.check !== undefined) {
+      el.onchange = () => saveAnswer(el.dataset.key, el.checked ? "Yes" : "No");
+    } else {
+      el.onchange = () => saveAnswer(el.dataset.key, el.value);
+    }
+  });
   $$("[data-copy]", pane).forEach((b) => b.onclick = () => {
     navigator.clipboard.writeText(screening[+b.dataset.copy].answer); toast("Copied");
   });
+  if (busy) pollSubmits();
 }
 
 // ------------------------------------------------------------ tracker

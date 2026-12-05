@@ -154,3 +154,7 @@ pre.log { white-space: pre-wrap; font-family: var(--mono); font-size: 12px; back
   main { padding: 16px; }
   .hide-sm { display: none; }
 }
+.review-cols { grid-template-columns: minmax(280px, 0.9fr) 1.1fr; }
+.review-cols .posting { max-height: calc(100vh - 160px); position: sticky; top: 12px; }
+.appform .qa label.q { font-weight: 600; font-size: 13px; }
+.appform select, .appform textarea { width: 100%; }

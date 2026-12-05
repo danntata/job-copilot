@@ -1,0 +1,60 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Apply: Security Engineer</title>
+<style>.opts { border: 1px solid #ccc } .opts div { padding: 4px } .hidden { display: none }</style></head>
+<body>
+<!-- A test application form. Query string switches: ?captcha=1 ?extra=1 ?signin=1 ?silent=1 ?invalid=1 -->
+<form id="f">
+  <label for="first_name">First Name*</label><input id="first_name" type="text" required><br>
+  <label for="email">Email*</label><input id="email" type="email" required><br>
+  <label for="why">Why us?*</label><textarea id="why" required></textarea><br>
+  <label for="sponsor">Do you require visa sponsorship?*</label>
+  <select id="sponsor" required><option value="">Select…</option><option>Yes</option><option>No</option></select><br>
+  <fieldset><legend>Are you legally authorised to work in Qatar?*</legend>
+    <label><input type="radio" name="cards[abc][field0]" value="Yes" required> Yes</label>
+    <label><input type="radio" name="cards[abc][field0]" value="No"> No</label></fieldset>
+  <fieldset><legend>Languages</legend>
+    <label><input type="checkbox" name="langs" value="English"> English</label>
+    <label><input type="checkbox" name="langs" value="Arabic"> Arabic</label>
+    <label><input type="checkbox" name="langs" value="French"> French</label></fieldset>
+  <label for="heard">How did you hear about us?*</label>
+  <div><input id="heard" role="combobox" type="text" aria-required="true" autocomplete="off">
+    <div id="heard-list" class="opts hidden" role="listbox"></div><span id="heard-value"></span></div>
+  <label for="resume">Resume*</label><input id="resume" type="file" required><br>
+  <label><input id="privacy" type="checkbox" required> I agree to the privacy notice</label><br>
+  <div id="extra-slot"></div>
+  <div id="captcha-slot"></div>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  const params = new URLSearchParams(location.search);
+  window.__submits = 0;
+  const box = document.getElementById("heard"), list = document.getElementById("heard-list");
+  box.addEventListener("input", () => {
+    const q = box.value.toLowerCase();
+    list.innerHTML = ["LinkedIn", "Twitter", "A friend"].filter((o) => o.toLowerCase().includes(q))
+      .map((o) => `<div role="option">${o}</div>`).join("");
+    list.classList.toggle("hidden", !list.innerHTML);
+  });
+  list.addEventListener("click", (e) => {
+    if (e.target.getAttribute("role") !== "option") return;
+    box.value = ""; document.getElementById("heard-value").textContent = e.target.textContent; box.dataset.value = e.target.textContent;
+    list.classList.add("hidden");
+  });
+  if (params.get("extra")) document.getElementById("extra-slot").innerHTML =
+    '<label for="salary">Expected salary*</label><input id="salary" type="text" required>';
+  if (params.get("signin")) document.body.insertAdjacentHTML("afterbegin", '<label>Password <input type="password"></label>');
+  if (params.get("captcha")) document.getElementById("captcha-slot").innerHTML =
+    '<iframe src="about:blank#hcaptcha" title="hCaptcha challenge" style="width:300px;height:150px"></iframe>';
+  document.getElementById("f").addEventListener("submit", (e) => {
+    e.preventDefault();
+    window.__submits += 1;
+    if (params.get("silent")) return;
+    if (params.get("invalid")) {
+      document.getElementById("email").setAttribute("aria-invalid", "true");
+      document.body.insertAdjacentHTML("beforeend", '<div role="alert">Email is not valid</div>');
+      return;
+    }
+    setTimeout(() => { document.body.innerHTML = "<h1>Thank you for applying!</h1>"; }, 300);
+  });
+</script>
+</body></html>

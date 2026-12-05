@@ -1,0 +1,328 @@
+"""Submit an approved application in a hidden browser, or hand it to the owner.
+
+Runs on the owner's computer (Playwright with ordinary Chromium; nothing disguises the automation).
+Started only by the owner pressing submit in the dashboard. For one application it:
+
+  1. opens the form, fills every approved answer and attaches the CV and cover letter;
+  2. reads every answer back, and checks there is no required question the owner didn't review,
+     no sign-in page and no CAPTCHA challenge;
+  3. presses the form's submit button once and waits for the confirmation.
+
+If anything in 1-2 isn't right it doesn't press submit: it opens the form, filled in, in a visible
+window and reports 'needs_you'. If after pressing submit a challenge or an error shows, the
+application wasn't sent, so the same happens. If there is simply no confirmation, it opens the form
+empty and says so: the application may have gone through, and it must not be sent twice.
+It never retries, types a password, creates an account or solves a CAPTCHA.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+CONFIRM = re.compile(r"(thank(s| you)[^.\n]{0,40}(appl|interest|submitt)|application (has been |was )?(submitted|received|sent)|"
+                     r"we('ve| have) received your application|successfully (submitted|applied))", re.I)
+CONFIRM_URL = re.compile(r"(/thanks|/confirmation|/success|submitted|application_confirmation)", re.I)
+SUBMIT_NAME = re.compile(r"^\s*(submit|send|apply)( (my |your )?(application|now))?\s*$", re.I)
+SIGNIN = re.compile(r"(sign in|log in|login|create (an )?account)", re.I)
+
+
+class NeedsYou(Exception):
+    """Stop and hand the form to the owner. fill: whether it's safe to fill the visible copy."""
+
+    def __init__(self, reason: str, fill: bool = True):
+        super().__init__(reason)
+        self.fill = fill
+
+
+# ------------------------------------------------------------------ locating
+
+def _q(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _target(page, f: dict):
+    key = f["key"]
+    for sel in (f'[id="{_q(key)}"]', f'[name="{_q(key)}"]'):
+        loc = page.locator(sel)
+        if loc.count():
+            return loc
+    label = (f.get("label") or "").strip()[:80]
+    if label:
+        loc = page.get_by_label(label, exact=False)
+        if loc.count():
+            return loc
+    return None
+
+
+def _near_text(loc) -> str:
+    """Text shown around an element, e.g. the chosen value of a search box."""
+    return loc.first.evaluate("e => { let n = e; for (let i = 0; i < 5 && n; i++) { n = n.parentElement;"
+                              " if (n && n.innerText && n.innerText.trim()) return n.innerText; } return ''; }")
+
+
+# ------------------------------------------------------------------- filling
+
+def _combobox(page, loc, answer: str) -> None:
+    el = loc.first
+    el.click()
+    el.fill("")
+    el.type(answer, delay=15)
+    opt = page.get_by_role("option", name=answer, exact=True)
+    try:
+        opt.first.wait_for(state="visible", timeout=5000)
+    except Exception:
+        opt = page.get_by_role("option").filter(has_text=answer)
+        try:
+            opt.first.wait_for(state="visible", timeout=2000)
+        except Exception:
+            raise NeedsYou(f"Couldn't choose '{answer}' in a search box") from None
+    opt.first.click()
+    page.wait_for_timeout(150)
+
+
+def fill_field(page, f: dict, files: dict) -> None:
+    answer = f.get("answer")
+    if answer in (None, "", []):
+        return
+    t = f["type"]
+    loc = _target(page, f)
+    if t == "file":
+        path = files.get(answer)
+        if not path or not Path(path).is_file():
+            raise NeedsYou(f"The file for '{f['label']}' is missing")
+        if loc is None or loc.first.evaluate("e => e.type") != "file":
+            raise NeedsYou(f"Couldn't find where to attach '{f['label']}'")
+        loc.first.set_input_files(str(path))
+        if not loc.first.evaluate("e => e.files && e.files.length > 0"):
+            raise NeedsYou(f"Couldn't attach '{f['label']}'")
+        return
+    if loc is None:
+        raise NeedsYou(f"Couldn't find the question '{f['label']}' on the page")
+    first = loc.first
+    tag = first.evaluate("e => e.tagName")
+    itype = (first.evaluate("e => (e.type || '').toLowerCase()") or "")
+    role = first.get_attribute("role") or ""
+    if t == "multiselect":
+        for value in answer:
+            box = page.locator(f'[name="{_q(f["key"])}"][value="{_q(value)}"]')
+            if not box.count():
+                raise NeedsYou(f"'{value}' isn't a choice for '{f['label']}' any more")
+            box.first.check()
+        return
+    if itype in ("radio",) or (itype == "checkbox" and t in ("select",)):
+        choice = page.locator(f'[name="{_q(f["key"])}"][value="{_q(str(answer))}"]')
+        if not choice.count():
+            raise NeedsYou(f"'{answer}' isn't a choice for '{f['label']}' any more")
+        choice.first.check()
+        return
+    if itype == "checkbox":                       # yes/no or consent as one box
+        (first.check if str(answer).lower() == "yes" else first.uncheck)()
+        return
+    if tag == "SELECT":
+        try:
+            first.select_option(label=str(answer))
+        except Exception:
+            raise NeedsYou(f"'{answer}' isn't a choice for '{f['label']}' any more") from None
+        return
+    if role == "combobox" or t in ("select", "yesno"):
+        _combobox(page, loc, str(answer))
+        return
+    first.fill(str(answer))
+
+
+def check_field(page, f: dict) -> bool:
+    """Read the answer back from the page."""
+    answer = f.get("answer")
+    if answer in (None, "", []) or f["type"] == "file":
+        return True
+    loc = _target(page, f)
+    if loc is None:
+        return False
+    first = loc.first
+    itype = (first.evaluate("e => (e.type || '').toLowerCase()") or "")
+    if f["type"] == "multiselect":
+        return all(page.locator(f'[name="{_q(f["key"])}"][value="{_q(v)}"]').first.is_checked() for v in answer)
+    if itype == "radio" or (itype == "checkbox" and f["type"] == "select"):
+        return page.locator(f'[name="{_q(f["key"])}"][value="{_q(str(answer))}"]').first.is_checked()
+    if itype == "checkbox":
+        return first.is_checked() == (str(answer).lower() == "yes")
+    if first.evaluate("e => e.tagName") == "SELECT":
+        return first.evaluate("e => e.options[e.selectedIndex] ? e.options[e.selectedIndex].text.trim() : ''") == str(answer)
+    value = first.input_value()
+    if (first.get_attribute("role") or "") == "combobox" or f["type"] in ("select", "yesno"):
+        return value.strip() == str(answer) or str(answer) in _near_text(loc)
+    return value.strip() == str(answer).strip()
+
+
+# -------------------------------------------------------------------- checks
+
+UNREVIEWED_JS = """(keys) => {
+  const known = new Set(keys);
+  const seen = new Set(); const out = [];
+  for (const e of document.querySelectorAll('input, textarea, select')) {
+    if (!(e.required || e.getAttribute('aria-required') === 'true')) continue;
+    if (e.type === 'hidden' || e.disabled) continue;
+    const r = e.getBoundingClientRect(); if (!r.width && !r.height) continue;
+    if (known.has(e.id) || known.has(e.name)) continue;
+    const group = e.name || e.id; if (group && seen.has(group)) continue; seen.add(group);
+    let filled = e.value && e.value.trim() !== '';
+    if (e.type === 'radio' || e.type === 'checkbox') filled = !!document.querySelector(`[name="${CSS.escape(e.name)}"]:checked`);
+    if (e.type === 'file') filled = e.files && e.files.length > 0;
+    if (!e.id && !e.name) {       // the hidden twin of a search box: filled when the box above it is
+      let n = e.parentElement; for (let i = 0; i < 4 && n; i++, n = n.parentElement) {
+        const box = n.querySelector('[role=combobox][id]'); if (box) { if (known.has(box.id)) filled = true; break; } }
+    }
+    if (filled) continue;
+    const label = (e.labels && e.labels[0] ? e.labels[0].innerText : e.getAttribute('aria-label') || e.placeholder || e.name || e.id || 'a question');
+    out.push(label.replace(/\\s+/g, ' ').replace(/[*✱]/g, '').trim());
+  }
+  return out;
+}"""
+
+
+def unreviewed_required(page, fields: list[dict]) -> list[str]:
+    keys = [f["key"] for f in fields if f.get("answer") not in (None, "", [])]
+    return page.evaluate(UNREVIEWED_JS, keys)
+
+
+def challenge_showing(page) -> bool:
+    for sel in ('iframe[src*="hcaptcha"]', 'iframe[src*="recaptcha"][src*="bframe"]', 'iframe[title*="challenge" i]'):
+        for i in range(page.locator(sel).count()):
+            el = page.locator(sel).nth(i)
+            box = el.bounding_box() if el.is_visible() else None
+            if box and box["height"] >= 60 and box["width"] >= 60:
+                return True
+    return False
+
+
+def signin_page(page) -> bool:
+    return page.locator('input[type="password"]').count() > 0
+
+
+def errors_showing(page) -> str:
+    msgs = page.evaluate("""() => [...document.querySelectorAll('[role=alert], .error, .field-error, [aria-invalid=true]')]
+        .filter(e => { const r = e.getBoundingClientRect(); return r.width || r.height; })
+        .map(e => (e.innerText || e.getAttribute('aria-label') || e.name || 'a field').trim()).filter(Boolean).slice(0, 3)""")
+    return "; ".join(msgs)
+
+
+def submit_button(page):
+    for loc in (page.get_by_role("button", name=SUBMIT_NAME), page.locator('input[type="submit"]')):
+        for i in range(loc.count()):
+            if loc.nth(i).is_visible():
+                return loc.nth(i)
+    raise NeedsYou("Couldn't find the form's submit button")
+
+
+def confirmed(page) -> bool:
+    try:
+        body = page.inner_text("body", timeout=2000)
+    except Exception:
+        body = ""
+    return bool(CONFIRM.search(body) or CONFIRM_URL.search(page.url))
+
+
+# ---------------------------------------------------------------- one form
+
+def fill_form(page, job: dict, files: dict) -> None:
+    if signin_page(page) or (SIGNIN.search(page.title() or "") and not page.locator("form").count()):
+        raise NeedsYou("The site asks you to sign in first")
+    for f in job["fields"]:
+        fill_field(page, f, files)
+    for f in job["fields"]:
+        if not check_field(page, f):
+            raise NeedsYou(f"Couldn't confirm the answer to '{f['label']}'")
+    missing = unreviewed_required(page, job["fields"])
+    if missing:
+        raise NeedsYou("A required question wasn't in the form you reviewed: " + "; ".join(missing[:3]))
+    if challenge_showing(page):
+        raise NeedsYou("The form shows a CAPTCHA for you to complete")
+
+
+def run(job: dict, files: dict, shots: Path | None = None, *, dry_run: bool = False, headless: bool = True,
+        timeout_s: int = 30, handoff=None, launch=None, before_close=None) -> dict:
+    """Submit one approved application. job: {id, apply_page, fields}. files: {'cv': path, 'cover_letter': path}.
+    Returns {status: submitted | needs_you | failed | dry_run, note, screenshot}."""
+    from playwright.sync_api import sync_playwright
+
+    handoff = handoff or open_for_owner
+    with sync_playwright() as pw:
+        browser = (launch or pw.chromium.launch)(headless=headless)
+        context = browser.new_context()
+        page = context.new_page()
+        pressed = False
+        try:
+            page.goto(job["apply_page"], wait_until="domcontentloaded", timeout=45000)
+            try:
+                page.wait_for_load_state("networkidle", timeout=10000)
+            except Exception:
+                pass
+            fill_form(page, job, files)
+            if dry_run:
+                return {"status": "dry_run", "note": "Filled and checked every answer; not submitted."}
+            button = submit_button(page)
+            pressed = True
+            button.click()
+            deadline = time.time() + timeout_s
+            while time.time() < deadline:
+                page.wait_for_timeout(700)
+                if confirmed(page):
+                    shot = None
+                    if shots:
+                        shots.mkdir(parents=True, exist_ok=True)
+                        shot = shots / f"submitted-{datetime.now().strftime('%Y-%m-%d-%H%M')}.png"
+                        page.screenshot(path=str(shot), full_page=True)
+                    return {"status": "submitted", "note": "Submitted; the employer's confirmation was saved.",
+                            "screenshot": str(shot) if shot else ""}
+                if challenge_showing(page):
+                    raise NeedsYou("A CAPTCHA appeared when submitting; the application wasn't sent")
+                err = errors_showing(page)
+                if err:
+                    raise NeedsYou(f"The form showed an error, so it wasn't sent: {err[:160]}")
+            raise NeedsYou("Pressed submit once but saw no confirmation. Check your email for one before "
+                           "sending it again.", fill=False)
+        except NeedsYou as e:
+            handoff(job, files, str(e), e.fill)
+            # Pressed and nothing came back: it may have been sent, so it must not be sent again blindly.
+            return {"status": "needs_you" if e.fill else "unconfirmed", "note": str(e)}
+        except Exception as e:  # a broken page or browser: never press submit again
+            note = f"Something went wrong{' after pressing submit; check your email' if pressed else ''}: {str(e)[:160]}"
+            handoff(job, files, note, not pressed)
+            return {"status": "unconfirmed" if pressed else "needs_you", "note": note}
+        finally:
+            if before_close:
+                before_close(page)
+            context.close()
+            browser.close()
+
+
+# ------------------------------------------------------------- the owner's window
+
+def _visible(job: dict, files: dict, fill: bool) -> None:
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=False)
+        page = browser.new_page()
+        try:
+            page.goto(job["apply_page"], wait_until="domcontentloaded", timeout=45000)
+            if fill:
+                for f in job["fields"]:
+                    try:
+                        fill_field(page, f, files)
+                    except Exception:
+                        pass        # the owner sees what's left
+            page.bring_to_front()
+            page.wait_for_event("close", timeout=0)
+        except Exception:
+            pass
+        finally:
+            browser.close()
+
+
+def open_for_owner(job: dict, files: dict, reason: str, fill: bool = True) -> None:
+    """A visible window with the form (filled when it's safe), left open for the owner to finish."""
+    threading.Thread(target=_visible, args=(job, files, fill), daemon=True).start()

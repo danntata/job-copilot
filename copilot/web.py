@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import backup as bk
-from . import db, review, watch
+from . import db, forms, review, watch
 
 RM_DATA = Path(os.environ.get("JC_RM_DATA", "/rm-data"))
 HOST_DATA_DIR = os.environ.get("JC_HOST_DATA_DIR", str(db.DATA_ROOT))
@@ -457,7 +457,9 @@ def list_jobs(
         args += [f"%{q}%"] * 3
     sql = ("SELECT id, title, company, location, country, scope, work_mode, source, sources, posted_at,"
            " found_at, salary_text, salary_qar_month, eligibility, skip_reason, fit_score, master_id, location_priority,"
-           " status, override, follow_up_date, applied_at, tailored_at, prefill_status, apply_url, url"
+           " status, override, follow_up_date, applied_at, tailored_at, prefill_status, apply_url, url,"
+           " submit_status, submit_note,"
+           " (form IS NOT NULL AND json_valid(form) AND json_array_length(json_extract(form, '$.fields')) > 0) AS submittable"
            " FROM jobs")
     if where:
         sql += " WHERE " + " AND ".join(where)
@@ -470,6 +472,7 @@ def job(job_id: int):
     j = db.get_job(con(), job_id)
     if not j:
         raise HTTPException(404, "not found")
+    j["form_problems"] = forms.problems(j.get("form"))
     return j
 
 
@@ -487,6 +490,8 @@ def patch_job(job_id: int, fields: dict = Body(...)):
                 return db.get_job(c, job_id)
         elif "status" in fields:
             fields["approved_hash"] = ""
+            if fields["status"] == "tailored":
+                fields["submit_status"], fields["submit_note"] = "", ""
         return db.update_job(c, job_id, fields)
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -499,6 +504,107 @@ def job_form_answer(job_id: int, body: dict = Body(...)):
         return review.owner_answer(con(), job_id, str(body.get("key") or ""), body.get("answer"))
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+# ------------------------------------------------------------- submitting
+# The dashboard checks and queues; the helper on the owner's computer does the browser work and
+# reports back. Nothing is queued without the owner's click.
+
+SUBMIT_STATES = {"submitting", "needs_you", "unconfirmed", "submitted", "failed"}
+
+
+@app.post("/api/submit")
+def submit_queue(body: dict = Body(...)):
+    c = con()
+    queued, refused = [], []
+    for jid in [int(i) for i in (body.get("ids") or [])][:50]:
+        j = db.get_job(c, jid)
+        reason = ""
+        if not j:
+            reason = "not found"
+        elif j["submit_status"] in ("queued", "submitting"):
+            reason = "already being submitted"
+        elif j["submit_status"] == "unconfirmed":
+            reason = ("it may already have been sent: check your email first. If it wasn't, press Back to review, "
+                      "then approve and submit again")
+        elif j["status"] != "ready":
+            reason = "not approved"
+        elif not (j.get("form") or {}).get("fields"):
+            reason = "this site's form isn't read by the app: use Prepare"
+        elif j["approved_hash"] != forms.approval_hash(j["form"], j.get("cv_file") or "", j.get("cover_file") or ""):
+            db.update_job(c, jid, {"status": "tailored", "approved_hash": ""}, event="changed after approval")
+            reason = "it changed after you approved it; approve it again"
+        else:
+            ok, why = review.recheck(c, jid)
+            if not ok:
+                reason = why
+        if reason:
+            refused.append({"id": jid, "reason": reason})
+            continue
+        db.update_job(c, jid, {"submit_status": "queued", "submit_note": ""}, event="submit requested")
+        queued.append(jid)
+    return {"queued": queued, "refused": refused}
+
+
+@app.post("/api/submit/cancel")
+def submit_cancel(body: dict = Body(...)):
+    c = con()
+    for jid in [int(i) for i in (body.get("ids") or [])]:
+        c.execute("UPDATE jobs SET submit_status='', submit_note='' WHERE id=? AND submit_status='queued'", (jid,))
+    c.commit()
+    return {"ok": True}
+
+
+@app.get("/api/submit/status")
+def submit_status():
+    rows = db.rows(con().execute("SELECT id, title, company, submit_status, submit_note FROM jobs"
+                                 " WHERE submit_status IN ('queued','submitting','needs_you')"))
+    return {"busy": any(r["submit_status"] in ("queued", "submitting") for r in rows), "jobs": rows}
+
+
+@app.get("/api/jobs/{job_id}/submission")
+def job_submission(job_id: int):
+    """What the helper needs to submit one approved application."""
+    j = db.get_job(con(), job_id)
+    if not j:
+        raise HTTPException(404, "not found")
+    form = j.get("form") or {}
+    approved = (j["status"] == "ready" and j["submit_status"] in ("queued", "submitting")
+                and j["approved_hash"] == forms.approval_hash(form, j.get("cv_file") or "", j.get("cover_file") or ""))
+    return {"id": j["id"], "approved": approved, "system": form.get("system", ""),
+            "apply_page": form.get("apply_page") or j.get("apply_url") or "", "fields": form.get("fields") or [],
+            "folder": j.get("folder") or "", "cv_file": j.get("cv_file") or "", "cover_file": j.get("cover_file") or ""}
+
+
+@app.post("/api/jobs/{job_id}/submit-result")
+def submit_result(job_id: int, body: dict = Body(...)):
+    c = con()
+    j = db.get_job(c, job_id)
+    status = body.get("status")
+    if not j or status not in SUBMIT_STATES:
+        raise HTTPException(400, "unknown job or status")
+    if j["submit_status"] not in ("queued", "submitting"):
+        raise HTTPException(409, "this job isn't being submitted")
+    note = str(body.get("note") or "")[:300]
+    if status == "submitted":
+        from datetime import date, timedelta
+        return db.update_job(c, job_id, {
+            "status": "applied", "submit_status": "submitted", "submit_note": note, "submitted_at": db.now(),
+            "follow_up_date": (date.today() + timedelta(days=5)).isoformat(), "prefill_status": "submitted"},
+            event="submitted by Job Copilot")
+    return db.update_job(c, job_id, {"submit_status": status, "submit_note": note},
+                         event=f"submit: {status}" if status != "submitting" else None)
+
+
+@app.post("/api/jobs/{job_id}/prepare")
+def prepare_job(job_id: int):
+    c = con()
+    j = db.get_job(c, job_id)
+    if not j or j["status"] != "ready":
+        raise HTTPException(400, "Approve it first")
+    db.update_job(c, job_id, {"submit_status": "needs_you", "submit_note": "Opened in a browser window for you to finish and submit."},
+                  event="prepared for you")
+    return job_submission(job_id)
 
 
 @app.post("/api/jobs/{job_id}/queue")

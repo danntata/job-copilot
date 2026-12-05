@@ -151,6 +151,16 @@ follow them), then `automatic`. For each job:
    CV and `save_answer(..., status='needs_review')` and flag it `needs_review` on the job.
 8. If `settings.outreach_enabled`: a hiring-manager message within `outreach_words`.
 9. `save_tailoring(job_id, cv_file, cover_letter, cover_file, screening, outreach)`.
+10. **The application form.** `get_application_form(job_id)`. If it was read (`read: true`), answer
+    every field in `to_fill` with one `save_application_form(job_id, answers)` call:
+    - name, email, phone, location and links from the master CV's header: `source='profile'`;
+    - an approved answer-bank entry asking the same thing: `source='bank'`;
+    - a fact stated in the CV: `source='cv'`;
+    - anything else: draft it from the CV and answer bank, `source='drafted'` (the owner checks it).
+    Choice answers must be one of the field's `options`; multiselect answers are lists. Leave consent
+    questions alone: only the owner answers them. Answers are statements to an employer, so they stay
+    exactly true, as for screening answers. If `action` is `prepare` or `browser`, there's nothing to fill.
+    Never submit anything: the owner presses submit in the dashboard.
 
 If a master isn't a Word `.docx` file, `get_cv_outline` says so. Then use Resume Matcher for that
 job: `prepare_job_folder` → `add_job` → `tailor_and_verify` from the master's `rm_resume_id`

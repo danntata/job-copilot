@@ -216,6 +216,88 @@ def do_restore(name: str) -> None:
             pass
 
 
+# ------------------------------------------------------------- submitting
+# The owner pressed submit in the dashboard, which checked and queued the jobs. One at a time, in a
+# hidden browser (submit.py); anything that needs the owner opens in a visible window.
+
+PLAYWRIGHT_HINT = ("Submitting needs Playwright on this computer. Run: python -m pip install --user playwright "
+                   "then: python -m playwright install chromium, then restart Job Copilot.")
+submits = {"queue": [], "busy": False}
+
+
+def _submit_module():
+    try:
+        import playwright.sync_api  # noqa: F401
+    except ImportError:
+        return None
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import submit
+    return submit
+
+
+def _files(job: dict) -> dict:
+    """The job's tailored files, only from inside its own folder."""
+    root = (DATA / "applications").resolve()
+    folder = (root / job.get("folder", "")).resolve()
+    out = {}
+    if not job.get("folder") or not folder.is_relative_to(root) or folder == root:
+        return None
+    for kind, name in (("cv", job.get("cv_file")), ("cover_letter", job.get("cover_file"))):
+        if name:
+            p = (folder / name).resolve()
+            if p.is_relative_to(folder) and p.is_file():
+                out[kind] = p
+    return out, folder
+
+
+def submit_worker() -> None:
+    mod = _submit_module()
+    while True:
+        with lock:
+            if not submits["queue"]:
+                submits["busy"] = False
+                return
+            jid = submits["queue"].pop(0)
+        job = api(f"/jobs/{jid}/submission")
+        if not job or not job.get("approved"):
+            api(f"/jobs/{jid}/submit-result", {"status": "failed", "note": "No longer approved; not submitted."})
+            continue
+        found = _files(job)
+        files, folder = found if found else ({}, None)
+        api(f"/jobs/{jid}/submit-result", {"status": "submitting"})
+        try:
+            r = mod.run(job, files, folder)
+        except Exception as e:
+            r = {"status": "failed", "note": f"The browser couldn't start: {str(e)[:160]}"}
+        api(f"/jobs/{jid}/submit-result", {k: r.get(k, "") for k in ("status", "note", "screenshot")})
+
+
+def start_submits(ids: list) -> dict:
+    if _submit_module() is None:
+        return {"ok": False, "error": PLAYWRIGHT_HINT}
+    with lock:
+        for i in ids:
+            if int(i) not in submits["queue"]:
+                submits["queue"].append(int(i))
+        if submits["busy"]:
+            return {"ok": True}
+        submits["busy"] = True
+    threading.Thread(target=submit_worker, daemon=True).start()
+    return {"ok": True}
+
+
+def prepare(jid: int) -> dict:
+    mod = _submit_module()
+    if mod is None:
+        return {"ok": False, "error": PLAYWRIGHT_HINT}
+    job = api(f"/jobs/{jid}/submission")
+    if not job or not job.get("apply_page", "").startswith(("https://", "http://")):
+        return {"ok": False, "error": "This job has no application page to open."}
+    found = _files(job)
+    mod.open_for_owner(job, found[0] if found else {}, "prepared for you", True)
+    return {"ok": True}
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code: int, body: dict) -> None:
         data = json.dumps(body).encode()
@@ -262,6 +344,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, start_run(body.get("kind", "manual")))
         if self.path == "/stop":
             return self._send(200, stop_run())
+        if self.path == "/submit":
+            return self._send(200, start_submits(body.get("ids") or []))
+        if self.path == "/prepare":
+            return self._send(200, prepare(int(body.get("id") or 0)))
         if self.path == "/restore":
             if state["proc"] and state["proc"].poll() is None:
                 return self._send(200, {"ok": False, "error": "Stop the run in progress first."})

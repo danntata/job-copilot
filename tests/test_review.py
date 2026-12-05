@@ -141,3 +141,74 @@ def test_form_is_stored_as_json(con, read):  # noqa: F811
     mcp_server.get_application_form(jid)
     raw = con.execute("SELECT form FROM jobs WHERE id=?", (jid,)).fetchone()[0]
     assert json.loads(raw)["signature"] == forms.signature(json.loads(raw)["fields"])
+
+
+# ------------------------------------------------------------- submitting
+
+def approved_job(con, read):  # noqa: F811
+    jid, _ = read
+    mcp_server.get_application_form(jid)
+    fill_all(con, jid)
+    db.update_job(con, jid, {"folder": "2026-12-05 OpenZeppelin - Researcher"})
+    web.patch_job(jid, {"status": "ready"})
+    return jid
+
+
+def test_submit_queue_checks_before_queueing(con, read):  # noqa: F811
+    jid = approved_job(con, read)
+    other = tailored_job(con, title="Second role")
+    r = web.submit_queue({"ids": [jid, other]})
+    assert r["queued"] == [jid] and r["refused"][0]["id"] == other
+    assert db.get_job(con, jid)["submit_status"] == "queued"
+    assert web.submit_status()["busy"] is True
+    again = web.submit_queue({"ids": [jid]})
+    assert again["queued"] == [] and "already" in again["refused"][0]["reason"]
+
+
+def test_a_changed_form_goes_back_to_review(con, read, monkeypatch):  # noqa: F811
+    jid = approved_job(con, read)
+    changed = json.loads(json.dumps(GH))
+    changed["questions"].append({"label": "Expected salary?", "required": True,
+                                 "fields": [{"name": "question_1", "type": "input_text", "values": []}]})
+    monkeypatch.setattr(review, "_client", lambda: httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, json=changed))))
+    r = web.submit_queue({"ids": [jid]})
+    assert r["queued"] == [] and "changed" in r["refused"][0]["reason"]
+    job = db.get_job(con, jid)
+    assert job["status"] == "tailored" and any(f["label"] == "Expected salary?" for f in job["form"]["fields"])
+    assert field(job, "visa sponsorship")["answer"]           # earlier answers kept
+
+
+def test_the_helper_gets_only_approved_work_and_reports_back(con, read):  # noqa: F811
+    jid = approved_job(con, read)
+    web.submit_queue({"ids": [jid]})
+    s = web.job_submission(jid)
+    assert s["approved"] is True and s["apply_page"].startswith("https://job-boards.greenhouse.io/embed/")
+    assert s["folder"] and s["cv_file"] == "cv.pdf"
+    web.submit_result(jid, {"status": "submitting"})
+    job = web.submit_result(jid, {"status": "submitted", "note": "Submitted", "screenshot": "x.png"})
+    assert job["status"] == "applied" and job["submitted_at"] and job["follow_up_date"]
+    assert any(e["event"] == "submitted by Job Copilot" for e in job["events"])
+    with pytest.raises(HTTPException):
+        web.submit_result(jid, {"status": "submitted"})          # only queued or running jobs take a result
+    assert web.job_submission(jid)["approved"] is False
+
+
+def test_needs_you_and_cancel(con, read):  # noqa: F811
+    jid = approved_job(con, read)
+    web.submit_queue({"ids": [jid]})
+    web.submit_result(jid, {"status": "needs_you", "note": "CAPTCHA"})
+    job = db.get_job(con, jid)
+    assert (job["status"], job["submit_status"], job["submit_note"]) == ("ready", "needs_you", "CAPTCHA")
+    web.submit_queue({"ids": [jid]})
+    web.submit_cancel({"ids": [jid]})
+    assert db.get_job(con, jid)["submit_status"] == ""
+
+
+def test_unconfirmed_is_not_sent_again(con, read):  # noqa: F811
+    jid = approved_job(con, read)
+    web.submit_queue({"ids": [jid]})
+    web.submit_result(jid, {"status": "unconfirmed", "note": "no confirmation"})
+    assert "check your email" in web.submit_queue({"ids": [jid]})["refused"][0]["reason"]
+    web.patch_job(jid, {"status": "tailored"})
+    assert db.get_job(con, jid)["submit_status"] == ""

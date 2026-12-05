@@ -38,6 +38,11 @@ class FormError(Exception):
 
 # ------------------------------------------------------------------ postings
 
+def _gh_form(slug: str, pid: str) -> str:
+    # The form on its own page: many companies show Greenhouse forms in a frame on their own site.
+    return f"https://job-boards.greenhouse.io/embed/job_app?for={slug}&token={pid}"
+
+
 def posting_ref(url: str, slug_hint: str = "") -> dict | None:
     """{system, slug, id, region, apply_page} for an apply or posting link on a known system."""
     if not url or not re.match(r"^https?://", url, re.I):
@@ -56,12 +61,10 @@ def posting_ref(url: str, slug_hint: str = "") -> dict | None:
     if host in ("job-boards.greenhouse.io", "boards.greenhouse.io") and len(segs) >= 3 and segs[1] == "jobs" \
             and ok(segs[0]) and segs[2].isdigit():
         slug, pid = segs[0], segs[2]
-        return {"system": "greenhouse", "slug": slug, "id": pid, "region": "",
-                "apply_page": f"https://job-boards.greenhouse.io/{slug}/jobs/{pid}"}
+        return {"system": "greenhouse", "slug": slug, "id": pid, "region": "", "apply_page": _gh_form(slug, pid)}
     gh_jid = (parse_qs(parts.query).get("gh_jid") or [""])[0]
     if gh_jid.isdigit() and slug_hint and ok(slug_hint):
-        return {"system": "greenhouse", "slug": slug_hint, "id": gh_jid, "region": "",
-                "apply_page": f"https://job-boards.greenhouse.io/{slug_hint}/jobs/{gh_jid}"}
+        return {"system": "greenhouse", "slug": slug_hint, "id": gh_jid, "region": "", "apply_page": _gh_form(slug_hint, gh_jid)}
     if host in ("jobs.lever.co", "jobs.eu.lever.co") and len(segs) >= 2 and ok(segs[0], segs[1]):
         region = "eu" if host.startswith("jobs.eu.") else ""
         return {"system": "lever", "slug": segs[0], "id": segs[1], "region": region,

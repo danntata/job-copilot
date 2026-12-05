@@ -216,11 +216,25 @@ powershell -ExecutionPolicy Bypass -File .\jc.ps1 something
    name or a web address). Companies on Ashby, Greenhouse, Lever, Workable or SmartRecruiters are read
    by the app straight away; for a name it finds the board and asks you to confirm it. Every other
    careers page is read by Claude on the next run.
-4. Open **Review**. For each application, read the tailored CV, cover letter and answers, then
-   **Approve for prefill**, or write **Notes to Claude** and **Re-tailor**.
-5. To fill in the forms, open the Claude app with the **Claude in Chrome** extension and say:
-   *"Prefill my approved Job Copilot applications in Chrome."* Claude opens each employer's form,
-   fills it in and stops. Check it and **press submit yourself**, then click **I submitted it**.
+4. Open **Review**. Each application shows the posting on the left and, on the right, the tailored CV,
+   the cover letter and the employer's own application questions, pre-filled. Answers marked *check this*
+   were drafted by Claude. Change anything you like: your answers are saved to the answer bank for next
+   time (consent ticks aren't). Or write **Notes to Claude** and **Re-tailor**.
+5. Press **Approve and submit** (or **Approve** several, then **Submit all approved**). Job Copilot
+   submits exactly what you approved, in a hidden browser on this computer, one application at a time,
+   and saves the employer's confirmation in the job's folder. If a form needs you (a CAPTCHA, a sign-in,
+   a question you didn't see, an error) it opens the form, filled in, in a window for you to finish;
+   press submit there, then **I submitted it**. Forms on other sites (Workday, Oracle, a company's own
+   site) get **Prepare**: the form opens filled in as far as possible for you to finish.
+   This needs Playwright on this computer, once:
+
+   ```
+   python -m pip install --user playwright
+   python -m playwright install chromium
+   ```
+
+   It never creates accounts, types passwords or solves CAPTCHAs, and an application that might already
+   have gone through is never sent again: it says *Check your email*.
 6. Use **Tracker** to follow up. Cards turn amber when a follow-up is due.
 7. When you're done, double-click **Stop Job Copilot** (`.bat` on Windows).
 

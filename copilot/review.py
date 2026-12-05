@@ -161,3 +161,35 @@ def approve(con, job_id: int) -> dict:
         raise ValueError("Not ready to approve: " + "; ".join(missing))
     return db.update_job(con, job_id, {"status": "ready", "approved_hash": forms.approval_hash(
         form, job.get("cv_file") or "", job.get("cover_file") or "")})
+
+
+# ------------------------------------------------------------ before submitting
+
+def recheck(con, job_id: int) -> tuple[bool, str]:
+    """Read the live form again. If its questions changed, keep the answers that still fit and send
+    the job back to review."""
+    job = _job(con, job_id)
+    form = job.get("form") or {}
+    ref = forms.posting_ref(form.get("apply_page") or job.get("apply_url") or "", _slug_hint(con, job))
+    if not ref:
+        ref = forms.posting_ref(job.get("apply_url") or "", _slug_hint(con, job))
+    if not ref or ref["system"] in forms.BROWSER_SYSTEMS:
+        return True, ""
+    try:
+        with _client() as client:
+            live = forms.read_form(client, ref)
+    except forms.FormError as e:
+        return False, str(e)
+    if live["signature"] == form.get("signature"):
+        return True, ""
+    old = {f["key"]: f for f in form.get("fields") or []}
+    for f in live["fields"]:
+        prev = old.get(f["key"])
+        if prev and not forms._empty(prev.get("answer")):
+            value = forms.valid_answer(f, prev["answer"])
+            if value is not None:
+                f["answer"], f["source"], f["check"] = value, prev.get("source", ""), prev.get("check", False)
+    db.update_job(con, job_id, {"form": live, "status": "tailored", "approved_hash": "", "submit_status": "",
+                                "submit_note": "The employer changed the form; check the new questions."},
+                  event="form changed before submitting")
+    return False, "The employer changed the form since you approved it; it's back in review with the new questions."
