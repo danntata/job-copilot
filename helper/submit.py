@@ -1,6 +1,7 @@
 """Submit an approved application in a hidden browser, or hand it to the owner.
 
-Runs on the owner's computer (Playwright with ordinary Chromium; nothing disguises the automation).
+Runs on the owner's computer (Playwright with ordinary Chromium, or the installed Chrome or Edge for the
+visible window; nothing disguises the automation).
 Started only by the owner pressing submit in the dashboard. For one application it:
 
   1. opens the form, fills every approved answer and attaches the CV and cover letter;
@@ -298,6 +299,10 @@ def fill_form(page, job: dict, files: dict) -> None:
         raise NeedsYou("The form shows a CAPTCHA for you to complete")
 
 
+def _window_note(error) -> str:
+    return f" The browser window couldn't open ({error}): open the job's page yourself." if error else ""
+
+
 def run(job: dict, files: dict, shots: Path | None = None, *, dry_run: bool = False, headless: bool = True,
         timeout_s: int = 30, handoff=None, launch=None, before_close=None) -> dict:
     """Submit one approved application. job: {id, apply_page, fields}. files: {'cv': path, 'cover_letter': path}.
@@ -307,7 +312,7 @@ def run(job: dict, files: dict, shots: Path | None = None, *, dry_run: bool = Fa
     handoff = handoff or open_for_owner
     with sync_playwright() as pw:
         browser = (launch or pw.chromium.launch)(headless=headless)
-        context = browser.new_context()
+        context = browser.new_context(locale="en-US")
         context.set_default_timeout(8000)
         page = context.new_page()
         pressed = False
@@ -342,12 +347,12 @@ def run(job: dict, files: dict, shots: Path | None = None, *, dry_run: bool = Fa
             raise NeedsYou("Pressed submit once but saw no confirmation. Check your email for one before "
                            "sending it again.", fill=False)
         except NeedsYou as e:
-            handoff(job, files, str(e), e.fill)
+            note = str(e) + _window_note(handoff(job, files, str(e), e.fill))
             # Pressed and nothing came back: it may have been sent, so it must not be sent again blindly.
-            return {"status": "needs_you" if e.fill else "unconfirmed", "note": str(e)}
+            return {"status": "needs_you" if e.fill else "unconfirmed", "note": note}
         except Exception as e:  # a broken page or browser: never press submit again
             note = f"Something went wrong{' after pressing submit; check your email' if pressed else ''}: {str(e)[:160]}"
-            handoff(job, files, note, not pressed)
+            note += _window_note(handoff(job, files, note, not pressed))
             return {"status": "unconfirmed" if pressed else "needs_you", "note": note}
         finally:
             if before_close:
@@ -358,27 +363,116 @@ def run(job: dict, files: dict, shots: Path | None = None, *, dry_run: bool = Fa
 
 # ------------------------------------------------------------- the owner's window
 
-def _visible(job: dict, files: dict, fill: bool) -> None:
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=False)
-        page = browser.new_page()
+# The owner's window runs in the installed Chrome (or Edge) with its own Job Copilot profile, kept in the
+# data folder. Sign-ins the owner makes there (a careers portal, LinkedIn) stay for next time. It is not the
+# owner's everyday Chrome profile: Chrome won't let automation drive that one, and it's locked while Chrome
+# is open. Playwright's own Chromium is the last resort (it fails to start on some PCs).
+VISIBLE_CHANNELS = ("chrome", "msedge", None)
+PROFILE_ROOT: Path | None = None       # set by the helper: <data>/copilot-data/browser-profile
+_window = {"queue": None, "thread": None}
+_window_lock = threading.Lock()
+
+
+def launch_visible(pw, root: Path | None = None):
+    """A visible browser context with a lasting profile (one folder per browser)."""
+    root = root or PROFILE_ROOT or Path.home() / ".job-copilot-browser"
+    error = None
+    for channel in VISIBLE_CHANNELS:
         try:
-            page.goto(job["apply_page"], wait_until="domcontentloaded", timeout=45000)
-            if fill:
-                for f in job["fields"]:
-                    try:
-                        fill_field(page, f, files)
-                    except Exception:
-                        pass        # the owner sees what's left
-            page.bring_to_front()
-            page.wait_for_event("close", timeout=0)
-        except Exception:
-            pass
-        finally:
-            browser.close()
+            folder = root / (channel or "chromium")
+            folder.mkdir(parents=True, exist_ok=True)
+            return pw.chromium.launch_persistent_context(
+                str(folder), headless=False, locale="en-US", no_viewport=True,
+                **({"channel": channel} if channel else {}))
+        except Exception as e:
+            error = error or e
+    raise error
 
 
-def open_for_owner(job: dict, files: dict, reason: str, fill: bool = True) -> None:
-    """A visible window with the form (filled when it's safe), left open for the owner to finish."""
-    threading.Thread(target=_visible, args=(job, files, fill), daemon=True).start()
+def _open_tab(context, job: dict, files: dict, fill: bool) -> None:
+    page = context.new_page()
+    try:
+        page.goto(job["apply_page"], wait_until="domcontentloaded", timeout=45000)
+    except Exception:
+        pass            # leave the tab open: the owner can still see or retry the page
+    if fill:
+        for f in job.get("fields") or []:
+            try:
+                fill_field(page, f, files)
+            except Exception:
+                pass    # the owner sees what's left
+    page.bring_to_front()
+
+
+def _retire(requests) -> None:
+    with _window_lock:
+        if _window["queue"] is requests:
+            _window["queue"] = _window["thread"] = None
+
+
+def _window_owner(requests) -> None:
+    """Owns the window: opens each request as a tab, and ends when the owner closes the window."""
+    import queue
+    from playwright.sync_api import sync_playwright
+    closed = threading.Event()
+    try:
+        with sync_playwright() as pw:
+            context = None
+            while True:
+                try:
+                    job, files, fill, reply = requests.get_nowait()
+                except queue.Empty:
+                    if context is None or closed.is_set() or not context.pages:
+                        if context is not None:
+                            break
+                        job, files, fill, reply = requests.get()
+                    else:
+                        try:
+                            context.pages[0].wait_for_timeout(400)   # let the browser's events run
+                        except Exception:
+                            pass
+                        continue
+                try:
+                    if context is None:
+                        context = launch_visible(pw)
+                        context.on("close", lambda *_: closed.set())
+                        blank = list(context.pages)
+                    _open_tab(context, job, files, fill)
+                    for p in blank:
+                        p.close()      # the empty first tab a new window opens with
+                    blank = []
+                    reply["ok"] = True
+                except Exception as e:
+                    reply["error"] = str(e).splitlines()[0][:160] if str(e) else type(e).__name__
+                    if context is None:
+                        _retire(requests)       # before answering, so the next request starts afresh
+                        break
+                finally:
+                    reply["done"].set()
+            if context is not None and not closed.is_set():
+                try:
+                    context.close()
+                except Exception:
+                    pass
+    finally:
+        _retire(requests)
+        while not requests.empty():         # anything that arrived as the window closed: say so
+            *_, reply = requests.get_nowait()
+            reply.setdefault("error", "the browser window closed; try again")
+            reply["done"].set()
+
+
+def open_for_owner(job: dict, files: dict, reason: str, fill: bool = True) -> str:
+    """Open the form (filled when it's safe) as a tab in the owner's window, left for them to finish.
+    Returns '' once it's open, or why it couldn't open."""
+    import queue
+    reply = {"done": threading.Event()}
+    with _window_lock:
+        if _window["queue"] is None:
+            _window["queue"] = queue.Queue()
+            _window["thread"] = threading.Thread(target=_window_owner, args=(_window["queue"],), daemon=True)
+            _window["thread"].start()
+        _window["queue"].put((job, files, fill, reply))
+    if not reply["done"].wait(60):
+        return "the browser took too long to open the page"
+    return "" if reply.get("ok") else (reply.get("error") or "the browser didn't start")

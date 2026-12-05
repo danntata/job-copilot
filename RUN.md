@@ -157,6 +157,8 @@ follow them), then `automatic`. For each job:
     - an approved answer-bank entry asking the same thing: `source='bank'`;
     - a fact stated in the CV: `source='cv'`;
     - anything else: draft it from the CV and answer bank, `source='drafted'` (the owner checks it).
+      Draft every open question, essays and "how did you hear" included (pick the closest option, or
+      `Other`): the owner wants every field answered for them to approve, never left blank.
     Choice answers must be one of the field's `options`; multiselect answers are lists. Leave consent
     questions alone: only the owner answers them. Answers are statements to an employer, so they stay
     exactly true, as for screening answers. If `action` is `prepare` or `browser`, there's nothing to fill.

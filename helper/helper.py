@@ -232,6 +232,7 @@ def _submit_module():
         return None
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import submit
+    submit.PROFILE_ROOT = DATA / "copilot-data" / "browser-profile"
     return submit
 
 
@@ -294,7 +295,11 @@ def prepare(jid: int) -> dict:
     if not job or not job.get("apply_page", "").startswith(("https://", "http://")):
         return {"ok": False, "error": "This job has no application page to open."}
     found = _files(job)
-    mod.open_for_owner(job, found[0] if found else {}, "prepared for you", True)
+    error = mod.open_for_owner(job, found[0] if found else {}, "prepared for you", True)
+    if error:
+        note = f"The browser window couldn't open ({error}). Open the job's page yourself."
+        api(f"/jobs/{jid}/submit-result", {"status": "failed", "note": note})
+        return {"ok": False, "error": note}
     return {"ok": True}
 
 

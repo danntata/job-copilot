@@ -97,3 +97,42 @@ def test_a_choice_that_no_longer_exists(files):
 def test_a_missing_file(files):
     r, seen = go("", {}, None)
     assert r["status"] == "needs_you" and "file" in r["note"] and seen["submits"] == 0
+
+
+class FakeChromium:
+    def __init__(self, works):
+        self.works, self.tried = works, []
+
+    def launch_persistent_context(self, folder, headless, channel=None, **kw):
+        self.tried.append((channel, Path(folder).name))
+        if channel not in self.works:
+            raise RuntimeError(f"spawn UNKNOWN ({channel})")
+        return f"context:{channel}"
+
+
+class FakePW:
+    def __init__(self, works):
+        self.chromium = FakeChromium(works)
+
+
+def test_visible_window_uses_installed_chrome_with_its_own_profile(tmp_path):
+    pw = FakePW({"chrome"})
+    assert submit.launch_visible(pw, tmp_path) == "context:chrome"
+    assert pw.chromium.tried == [("chrome", "chrome")] and (tmp_path / "chrome").is_dir()
+
+
+def test_visible_window_falls_back_to_edge_then_chromium(tmp_path):
+    pw = FakePW({None})
+    assert submit.launch_visible(pw, tmp_path) == "context:None"
+    assert [c for c, _ in pw.chromium.tried] == ["chrome", "msedge", None]
+
+
+def test_visible_window_reports_when_no_browser_starts(tmp_path):
+    with pytest.raises(RuntimeError, match=r"spawn UNKNOWN \(chrome\)"):
+        submit.launch_visible(FakePW(set()), tmp_path)
+
+
+def test_open_for_owner_says_why_it_failed(monkeypatch):
+    monkeypatch.setattr(submit, "launch_visible", lambda pw: (_ for _ in ()).throw(RuntimeError("no browser")))
+    assert submit.open_for_owner({"apply_page": PAGE, "fields": []}, {}, "test") == "no browser"
+    assert submit.open_for_owner({"apply_page": PAGE, "fields": []}, {}, "test") == "no browser"   # and again

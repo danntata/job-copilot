@@ -226,6 +226,10 @@ powershell -ExecutionPolicy Bypass -File .\jc.ps1 something
    a question you didn't see, an error) it opens the form, filled in, in a window for you to finish;
    press submit there, then **I submitted it**. Forms on other sites (Workday, Oracle, a company's own
    site) get **Prepare**: the form opens filled in as far as possible for you to finish.
+   That window is your installed Chrome (or Edge) with its own Job Copilot profile, kept in
+   `copilot-data/browser-profile`. Sign in to a careers portal there once and it stays signed in for next
+   time; each job opens as a new tab. It isn't your everyday Chrome profile (Chrome won't let automation
+   use that one), and the profile is never backed up or put in git.
    This needs Playwright on this computer, once:
 
    ```
