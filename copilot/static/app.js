@@ -450,7 +450,8 @@ const COLUMNS = [
 async function viewTracker() {
   const jobs = await api("/jobs?status=" + COLUMNS.flatMap((c) => c[1]).join(",") + "&sort=score&limit=2000");
   const saved = jobs.filter((j) => ["new", "queued"].includes(j.status));
-  const savedShown = saved.filter((j) => j.status === "queued" || (j.eligibility === "apply" && (j.fit_score ?? 0) >= 60)).slice(0, 40);
+  // Everything not ruled out shows, "unclear" included (often remote roles whose country rules need a check).
+  const savedShown = saved.filter((j) => j.status === "queued" || j.eligibility !== "skip").slice(0, 40);
   const today = new Date().toISOString().slice(0, 10);
   main().innerHTML = `<h1>Tracker</h1>
     <p class="sub">Drag a card to move it. Follow-up dates turn the card amber when due.
