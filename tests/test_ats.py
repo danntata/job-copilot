@@ -90,8 +90,11 @@ def test_location_fits(location, mode, hint, keep):
 
 
 @pytest.mark.parametrize("location, mode, hint, keep", [
-    ("Doha, Qatar", "onsite", "", False),
-    ("Doha, Qatar", "hybrid", "", False),
+    ("Doha, Qatar", "onsite", "", True),
+    ("Doha, Qatar", "hybrid", "", True),
+    ("Lusail", "onsite", "QA", True),
+    ("Riyadh, Saudi Arabia", "onsite", "SA", False),
+    ("London, UK", "hybrid", "GB", False),
     ("Remote - Qatar", "remote", "QA", True),
     ("Remote", "remote", "", True),
     ("Fully Remote", "remote", "", True),

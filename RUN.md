@@ -27,9 +27,11 @@ For every enabled search, for every location (`country` + `modes` + `priority`),
 search's sources for postings since `since` (the owner's `max_posting_age_days`, 2 by default). Use
 each source's smallest date filter that still covers it, and don't add a job whose posting date is
 older than `since`; if a source gives no date, keep it only when the page shows it is recent. A
-location of `Anywhere` means remote roles open worldwide. When `settings.remote_only` is on, search
+location of `Anywhere` means remote roles open worldwide. When `settings.remote_only` is on, it
+applies only outside the owner's home country (`settings.work_authorization`, Qatar): there, search
 remote roles only and don't add on-site or hybrid jobs, or remote jobs limited to a country or region
-the owner doesn't live in (see Score). Sources and what works:
+the owner doesn't live in (see Score). In the home country, search and add on-site, hybrid and remote
+jobs as the search's locations say. Sources and what works:
 
 | Source | How | Notes |
 |---|---|---|
@@ -92,8 +94,9 @@ tidy it. Tailoring and scoring depend on it. If a source gives only a teaser, re
 
 - **eligibility**: `apply` if the owner can legally take it (on-site/hybrid only in countries in
   `settings.work_authorization`; remote if the posting allows working from the owner's location).
-  `unclear` when remote with no stated restriction. When `settings.remote_only` is on, `skip` every
-  on-site and hybrid job, wherever it is, and every remote job that requires living in, being a
+  `unclear` when remote with no stated restriction. When `settings.remote_only` is on, jobs in the
+  owner's home country (Qatar) are unaffected in every work mode; outside it, `skip` every on-site
+  and hybrid job, and every remote job that requires living in, being a
   resident or citizen of, or being authorised to work in a country or region that doesn't include
   the owner's ("remote, US only", "must be based in the UK", "remote within Germany", EU-only
   contracts, country payroll only). `skip` with a reason for: authorisation or

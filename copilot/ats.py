@@ -148,10 +148,12 @@ REMOTE_WORDS = re.compile(r"\b(remote|fully|100%|work from home|wfh|distributed|
 
 def location_fits(job: dict, remote_only: bool = False) -> bool:
     """In Qatar in any work mode, or remote and not clearly limited to a place outside the Gulf and EMEA.
-    remote_only: only remote jobs that can be done from Qatar, so a remote job naming one country
-    (other than Qatar) or a region without it is out."""
+    remote_only: outside Qatar, only remote jobs that can be done from Qatar, so a remote job naming
+    one country (other than Qatar) or a region without it is out. Jobs in Qatar keep every work mode."""
     text = (job.get("location") or "").lower()
     hint = (job.get("country_hint") or "").lower().strip()
+    if QATAR.search(text) or hint in ("qa", "qatar"):
+        return True
     if remote_only:
         if (job.get("work_mode") or "").lower() != "remote":
             return False
@@ -160,8 +162,6 @@ def location_fits(job: dict, remote_only: bool = False) -> bool:
         if hint and hint not in ("qa", "qatar"):
             return False
         return re.sub(r"[^a-z]", "", REMOTE_WORDS.sub("", text)) == ""
-    if QATAR.search(text) or hint in ("qa", "qatar"):
-        return True
     if (job.get("work_mode") or "").lower() != "remote":
         return False
     if OPEN.search(text):

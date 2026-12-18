@@ -892,8 +892,8 @@ async function viewSettings() {
           <span class="hint">Jobs you queue by hand don't count toward this.</span></div>
         <div class="field"><label>Minimum fit score to tailor automatically</label>${num("fit_threshold", 'min="0" max="100"')}</div>
         <div class="field"><label>Only find jobs posted in the last (days)</label>${num("max_posting_age_days", 'min="1" max="30"')}</div>
-        <div class="field">${chk("remote_only", "Only remote jobs I can do from where I live")}
-          <span class="hint">Leaves out on-site and hybrid jobs, and remote jobs limited to another country.</span></div>
+        <div class="field">${chk("remote_only", "Outside my country, only remote jobs I can do from here")}
+          <span class="hint">Jobs in the country you live in keep every work mode. Elsewhere, leaves out on-site and hybrid jobs, and remote jobs limited to another country.</span></div>
       </div>
     </div>
     <h2>Tailoring</h2>

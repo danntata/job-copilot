@@ -133,13 +133,17 @@ def test_check_skips_postings_older_than_the_age_setting(con):  # noqa: F811
     assert watch.check(con, client=fake({("api.ashbyhq.com", "acme"): old}))["added"] == 1
 
 
-def test_remote_only_leaves_out_onsite_jobs(con):  # noqa: F811
+def test_remote_only_leaves_out_onsite_jobs_abroad(con):  # noqa: F811
     con.execute("INSERT INTO searches(name, keywords, locations) VALUES ('A', '[\"SOC Lead\"]', '[]')")
     con.commit()
     db.set_settings(con, {"remote_only": True})
     watch.add_companies(con, "jobs.ashbyhq.com/acme")
-    watch.check(con, client=fake({("api.ashbyhq.com", "acme"): POSTINGS}))
-    assert [j["title"] for j in db.rows(con.execute("SELECT title FROM jobs"))] == ["Senior Security Engineer"]
+    abroad = {"title": "SOC Manager", "location": "Riyadh, Saudi Arabia", "isRemote": False,
+              "workplaceType": "OnSite", "jobUrl": "https://jobs.ashbyhq.com/acme/5", "descriptionPlain": "Riyadh."}
+    postings = {"jobs": [*POSTINGS["jobs"], abroad]}
+    watch.check(con, client=fake({("api.ashbyhq.com", "acme"): postings}))
+    # Doha on-site stays (home country); Riyadh on-site and US-only remote are left out.
+    assert sorted(j["title"] for j in db.rows(con.execute("SELECT title FROM jobs"))) == ["SOC Lead", "Senior Security Engineer"]
 
 
 def test_too_old():
