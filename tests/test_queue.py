@@ -87,3 +87,33 @@ def test_non_word_master_is_explained(con, tmp_path):
     con.commit()
     with pytest.raises(ValueError, match="Resume Matcher route"):
         mcp_server.get_cv_outline(add(con, "SOC Engineer"))
+
+
+def test_the_saved_cv_is_always_the_pdf(con):
+    """Claude sometimes hands back the Word file's name; Review can only preview a PDF."""
+    jid = add(con, "SOC Engineer", status="queued")
+    info = mcp_server.prepare_job_folder(jid)
+    folder = db.APPLICATIONS / info["folder"]
+    word, letter = (info[k][:-4] + ".docx" for k in ("cv_file", "cover_file"))
+    (folder / word).write_bytes(b"PK")
+    with pytest.raises(ValueError, match="PDF"):
+        mcp_server.save_tailoring(jid, word)
+
+    for name in (info["cv_file"], info["cover_file"]):
+        (folder / name).write_bytes(b"%PDF")
+    j = mcp_server.save_tailoring(jid, word, "Dear team", letter)
+    assert (j["cv_file"], j["cover_file"]) == (info["cv_file"], info["cover_file"])
+    assert mcp_server.save_tailoring(jid, word)["cover_file"] == ""
+
+
+def test_preview_of_a_job_saved_with_the_word_name(con):
+    jid = add(con, "SOC Engineer", status="queued")
+    info = mcp_server.prepare_job_folder(jid)
+    folder = db.APPLICATIONS / info["folder"]
+    word = info["cv_file"][:-4] + ".docx"
+    (folder / word).write_bytes(b"PK")
+    db.update_job(con, jid, {"cv_file": word})
+    with pytest.raises(web.HTTPException):
+        web.job_file(jid, "cv")
+    (folder / info["cv_file"]).write_bytes(b"%PDF")
+    assert web.job_file(jid, "cv").path.read_bytes() == b"%PDF"

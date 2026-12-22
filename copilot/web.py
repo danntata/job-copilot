@@ -658,6 +658,8 @@ def job_file(job_id: int, kind: str):
     name = j["cv_file"] if kind == "cv" else j["cover_file"]
     if not name or not j["folder"]:
         raise HTTPException(404, "file not created yet")
+    # Some jobs were saved with the Word file's name; the PDF made with it is what a browser can show.
+    name = Path(name).with_suffix(".pdf").name
     path = (db.APPLICATIONS / j["folder"] / name).resolve()
     if db.APPLICATIONS.resolve() not in path.parents or not path.exists():
         raise HTTPException(404, "file missing")

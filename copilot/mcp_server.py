@@ -412,14 +412,22 @@ def render_cover_letter_pdf(job_id: int, rm_resume_id: str, page_size: str = "A4
     return {"path": str(path), "bytes": len(r.content)}
 
 
+def _pdf_name(folder: Path, name: str) -> str:
+    """The PDF to record for a file name: Word names are swapped for the PDF made with them."""
+    pdf = Path(name).with_suffix(".pdf").name
+    if not (folder / pdf).is_file():
+        raise ValueError(f"PDF not found: {folder / pdf}")
+    return pdf
+
+
 @mcp.tool()
 def save_tailoring(job_id: int, cv_file: str, cover_letter: str = "", cover_file: str = "",
                    rm_job_id: str = "", rm_resume_id: str = "",
                    screening: list[dict[str, Any]] | None = None, outreach: str = "",
                    notes: str = "") -> dict:
     """Record a finished tailoring and move the job to 'tailored' for the user's review.
-    cv_file / cover_file: file names inside the job folder (from build_tailored_cv and
-    build_cover_letter). rm_job_id / rm_resume_id only for the Resume Matcher route.
+    cv_file / cover_file: the PDF names inside the job folder (cv_file from build_tailored_cv, not
+    its word_file, and cover_file from build_cover_letter). rm_job_id / rm_resume_id only for the Resume Matcher route.
     screening: [{question, answer, answer_id?, needs_review: bool}] for questions this
     application is known to ask. Also writes answers.md and cover-letter.md into the folder."""
     con = _con()
@@ -427,8 +435,8 @@ def save_tailoring(job_id: int, cv_file: str, cover_letter: str = "", cover_file
     if not j or not j["folder"]:
         raise ValueError("Call prepare_job_folder first")
     folder = db.APPLICATIONS / j["folder"]
-    if not (folder / cv_file).exists():
-        raise ValueError(f"CV file not found: {folder / cv_file}")
+    cv_file = _pdf_name(folder, cv_file)
+    cover_file = _pdf_name(folder, cover_file) if cover_file else ""
     screening = screening or []
     (folder / "cover-letter.md").write_text(cover_letter.strip() + "\n", encoding="utf-8")
     lines = [f"# {j['title']} · {j['company']}", "", f"Apply: {j['apply_url'] or j['url']}", ""]

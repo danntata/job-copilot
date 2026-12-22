@@ -165,7 +165,8 @@ follow them), then `automatic`. For each job:
    answer for each job in Review before applying. For anything missing, draft from the
    CV and `save_answer(..., status='needs_review')` and flag it `needs_review` on the job.
 8. If `settings.outreach_enabled`: a hiring-manager message within `outreach_words`.
-9. `save_tailoring(job_id, cv_file, cover_letter, cover_file, screening, outreach)`.
+9. `save_tailoring(job_id, cv_file, cover_letter, cover_file, screening, outreach)`. `cv_file` and
+   `cover_file` are the PDFs, never the Word files.
 10. **The application form.** `get_application_form(job_id)`. If it was read (`read: true`), answer
     every field in `to_fill` with one `save_application_form(job_id, answers)` call:
     - name, email, phone, location and links from the master CV's header: `source='profile'`;
